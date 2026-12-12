@@ -69,9 +69,11 @@ export default function HomePage() {
   const [customDateInput, setCustomDateInput] = useState('');
   const [showAddDate, setShowAddDate] = useState(false);
 
-  // Voting state for the selected night
+  // Voting & RSVP state for the selected night
   const [session, setSession] = useState(null);
   const [votes, setVotes] = useState([]);
+  const [rsvps, setRsvps] = useState([]);
+  const [isTogglingRsvp, setIsTogglingRsvp] = useState(false);
 
   // Scores & Match Results state
   const [results, setResults] = useState([]);
@@ -163,12 +165,18 @@ export default function HomePage() {
     setResults(resultRows || []);
 
     if (activeNightId) {
-      await loadSessionForNight(activeNightId);
+      await loadSessionAndRsvpsForNight(activeNightId);
     }
   }
 
-  async function loadSessionForNight(nightId) {
+  async function loadSessionAndRsvpsForNight(nightId) {
     if (!supabase || !nightId) return;
+
+    const { data: rsvpRows } = await supabase
+      .from('night_rsvps')
+      .select('*')
+      .eq('night_id', nightId);
+    setRsvps(rsvpRows || []);
 
     const { data: sessionRows } = await supabase
       .from('game_sessions')
@@ -230,7 +238,7 @@ export default function HomePage() {
     setScoreMessage('');
     const nightGamesCount = results.filter((r) => r.night_id === nextNightId).length;
     setTableLabel(`Table ${nightGamesCount + 1}`);
-    await loadSessionForNight(nextNightId);
+    await loadSessionAndRsvpsForNight(nextNightId);
   }
 
   async function handleAddCustomNight(e) {
@@ -263,6 +271,31 @@ export default function HomePage() {
       setShowAddDate(false);
       setCustomDateInput('');
       await handleNightChange(created.id);
+    }
+  }
+
+  async function handleToggleRsvp(playerId) {
+    if (!supabase || !selectedNightId || !playerId) return;
+    if (String(playerId).startsWith('local-')) return;
+
+    setIsTogglingRsvp(true);
+    try {
+      const existing = rsvps.find((r) => r.player_id === playerId);
+      if (existing) {
+        await supabase.from('night_rsvps').delete().eq('id', existing.id);
+      } else {
+        await supabase.from('night_rsvps').upsert(
+          {
+            night_id: selectedNightId,
+            player_id: playerId,
+            status: 'in',
+          },
+          { onConflict: 'night_id,player_id' }
+        );
+      }
+      await loadSessionAndRsvpsForNight(selectedNightId);
+    } finally {
+      setIsTogglingRsvp(false);
     }
   }
 
@@ -488,6 +521,21 @@ export default function HomePage() {
     (r) => r.night_id === selectedNightId
   );
 
+  // Attendance + Vote status calculations
+  const votedPlayerIds = new Set(votes.map((v) => v.player_id));
+  const rsvpPlayerIds = new Set(rsvps.map((r) => r.player_id));
+  // Anyone who locked in a vote counts as opted in automatically
+  const optedInPlayerIds = new Set([...rsvpPlayerIds, ...votedPlayerIds]);
+
+  const optedInPlayers = players.filter((p) => optedInPlayerIds.has(p.id));
+  const notOptedInPlayers = players.filter((p) => !optedInPlayerIds.has(p.id));
+  const optedInAndVotedCount = optedInPlayers.filter((p) =>
+    votedPlayerIds.has(p.id)
+  ).length;
+  const activePlayerIsOptedIn = activePlayer
+    ? optedInPlayerIds.has(activePlayer.id)
+    : false;
+
   return (
     <main className="mx-auto max-w-4xl space-y-6 p-6">
       <header className="flex flex-wrap items-center justify-between gap-4 border-b pb-4">
@@ -549,7 +597,10 @@ export default function HomePage() {
         </nav>
 
         <div className="flex flex-wrap items-center gap-2">
-          <label htmlFor="night-date-select" className="text-xs font-medium text-gray-600">
+          <label
+            htmlFor="night-date-select"
+            className="text-xs font-medium text-gray-600"
+          >
             Game Night:
           </label>
           <select
@@ -582,7 +633,10 @@ export default function HomePage() {
           onSubmit={handleAddCustomNight}
           className="flex flex-wrap items-center gap-2 rounded-xl border bg-gray-50 p-3"
         >
-          <label htmlFor="custom-night-date" className="text-xs font-medium text-gray-700">
+          <label
+            htmlFor="custom-night-date"
+            className="text-xs font-medium text-gray-700"
+          >
             Add another date:
           </label>
           <input
@@ -677,6 +731,107 @@ export default function HomePage() {
               ensureUpcomingThursdayAndLoad(selectedNightId, selectedPlayerId)
             }
           />
+
+          {/* Section 3: Thursday Opt-In Roster & Vote Lock-In Status */}
+          <section className="space-y-4 rounded-xl border p-5">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h2 className="text-lg font-semibold">
+                  3. Who&apos;s In —{' '}
+                  {activeNight
+                    ? formatNightDate(activeNight.night_date)
+                    : 'Thursday'}
+                </h2>
+                <p className="text-sm text-gray-600">
+                  {optedInPlayers.length} opted in · {optedInAndVotedCount} of{' '}
+                  {optedInPlayers.length} vote
+                  {optedInPlayers.length === 1 ? '' : 's'} locked
+                </p>
+              </div>
+
+              {activePlayer && (
+                <button
+                  type="button"
+                  onClick={() => handleToggleRsvp(activePlayer.id)}
+                  disabled={isTogglingRsvp}
+                  className={`rounded-lg px-4 py-2 text-sm font-medium transition disabled:opacity-50 ${
+                    activePlayerIsOptedIn
+                      ? 'border border-emerald-300 bg-emerald-50 text-emerald-900 hover:bg-emerald-100'
+                      : 'bg-black text-white hover:bg-gray-800'
+                  }`}
+                >
+                  {activePlayerIsOptedIn
+                    ? `✓ ${activePlayer.name} is In (Click to Opt Out)`
+                    : `Opt In as ${activePlayer.name}`}
+                </button>
+              )}
+            </div>
+
+            {optedInPlayers.length === 0 ? (
+              <p className="rounded-lg bg-gray-50 px-4 py-3 text-sm text-gray-600">
+                Nobody has opted in for this date yet. Click &ldquo;Opt In&rdquo;
+                above or toggle any player below.
+              </p>
+            ) : (
+              <div className="grid gap-2 sm:grid-cols-2">
+                {optedInPlayers.map((player) => {
+                  const hasVoted = votedPlayerIds.has(player.id);
+                  return (
+                    <div
+                      key={player.id}
+                      className="flex items-center justify-between rounded-lg border bg-white px-3.5 py-2.5 text-sm"
+                    >
+                      <div className="flex items-center gap-2">
+                        <span className="font-medium">{player.name}</span>
+                        {!hasVoted && (
+                          <button
+                            type="button"
+                            onClick={() => handleToggleRsvp(player.id)}
+                            disabled={isTogglingRsvp}
+                            className="text-xs text-gray-400 hover:text-gray-700"
+                            title="Remove opt-in"
+                          >
+                            &times;
+                          </button>
+                        )}
+                      </div>
+
+                      {hasVoted ? (
+                        <span className="rounded-full bg-emerald-100 px-2.5 py-0.5 text-xs font-medium text-emerald-800">
+                          Vote Locked
+                        </span>
+                      ) : (
+                        <span className="rounded-full bg-amber-100 px-2.5 py-0.5 text-xs font-medium text-amber-800">
+                          In · Needs Vote
+                        </span>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+
+            {notOptedInPlayers.length > 0 && (
+              <div className="space-y-2 border-t pt-3">
+                <p className="text-xs font-medium text-gray-500">
+                  Not opted in yet (click to mark In):
+                </p>
+                <div className="flex flex-wrap gap-1.5">
+                  {notOptedInPlayers.map((player) => (
+                    <button
+                      key={player.id}
+                      type="button"
+                      onClick={() => handleToggleRsvp(player.id)}
+                      disabled={isTogglingRsvp}
+                      className="rounded-full border border-dashed border-gray-300 px-3 py-1 text-xs font-medium text-gray-600 hover:border-gray-500 hover:bg-gray-50 hover:text-gray-900 disabled:opacity-50"
+                    >
+                      + {player.name}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+          </section>
         </>
       ) : (
         <>
@@ -685,10 +840,13 @@ export default function HomePage() {
               <div>
                 <h2 className="text-lg font-semibold">
                   Log Table Results —{' '}
-                  {activeNight ? formatNightDate(activeNight.night_date) : 'Select Date'}
+                  {activeNight
+                    ? formatNightDate(activeNight.night_date)
+                    : 'Select Date'}
                 </h2>
                 <p className="text-sm text-gray-600">
-                  Log 2+ tables or games for the same night (1st: 7 pts · 2nd: 5 pts · 3rd: 3 pts).
+                  Log 2+ tables or games for the same night (1st: 7 pts · 2nd: 5
+                  pts · 3rd: 3 pts).
                 </p>
               </div>
               <span className="rounded-full bg-gray-100 px-3 py-1 text-xs font-medium text-gray-800">
@@ -840,7 +998,10 @@ export default function HomePage() {
             {selectedNightResults.length > 0 && (
               <div className="space-y-2 border-t pt-4">
                 <h3 className="text-xs font-semibold uppercase tracking-wide text-gray-500">
-                  Logged on {activeNight ? formatNightDate(activeNight.night_date) : 'This Night'}
+                  Logged on{' '}
+                  {activeNight
+                    ? formatNightDate(activeNight.night_date)
+                    : 'This Night'}
                 </h3>
                 <div className="space-y-2">
                   {selectedNightResults.map((res) => {
@@ -930,7 +1091,9 @@ export default function HomePage() {
                               >
                                 <span>
                                   <strong>
-                                    {res.table_label ? `${res.table_label} · ` : ''}
+                                    {res.table_label
+                                      ? `${res.table_label} · `
+                                      : ''}
                                     {res.game_name}
                                   </strong>
                                   {' — '}
