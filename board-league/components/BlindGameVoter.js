@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from 'react';
 import { createClient } from '@supabase/supabase-js';
-import { revealSessionVotes, startNewVotingRound } from '../app/actions/voting';
+import { revealSessionVotes } from '../app/actions/voting';
 
 const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
 const supabaseAnonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
@@ -17,6 +17,8 @@ export default function BlindGameVoter({
   session = null,
   votes = [],
   selectedPlayerId = '',
+  nightId = '',
+  nightLabel = '',
   userId = null,
   onRefresh,
 }) {
@@ -56,7 +58,7 @@ export default function BlindGameVoter({
       return;
     }
     if (!session?.id) {
-      setMessage('No active voting round yet.');
+      setMessage('No active voting round for this date yet.');
       return;
     }
     if (!selectedPlayerId) {
@@ -87,6 +89,18 @@ export default function BlindGameVoter({
         return;
       }
 
+      // Automatically opt the player in for this Thursday when they lock in a vote
+      if (nightId && !String(selectedPlayerId).startsWith('local-')) {
+        await supabase.from('night_rsvps').upsert(
+          {
+            night_id: nightId,
+            player_id: selectedPlayerId,
+            status: 'in',
+          },
+          { onConflict: 'night_id,player_id' }
+        );
+      }
+
       setMessage('Vote locked in.');
       if (onRefresh) await onRefresh();
     } finally {
@@ -112,14 +126,21 @@ export default function BlindGameVoter({
   }
 
   async function handleNewRound() {
+    if (!supabase || !nightId) return;
     setIsAdminAction(true);
     setMessage('');
     try {
-      const res = await startNewVotingRound(15);
-      if (res?.error) {
-        setMessage(res.error);
+      const closesAt = new Date(Date.now() + 15 * 60 * 1000).toISOString();
+      const { error } = await supabase.from('game_sessions').insert({
+        night_id: nightId,
+        status: 'open',
+        closes_at: closesAt,
+      });
+
+      if (error) {
+        setMessage(error.message);
       } else {
-        setMessage('Started a new 15-minute voting round.');
+        setMessage('Started a new 15-minute voting round for this date.');
         if (onRefresh) await onRefresh();
       }
     } finally {
@@ -149,7 +170,9 @@ export default function BlindGameVoter({
     <section className="space-y-4 rounded-xl border p-5">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
-          <h2 className="text-lg font-semibold">2. Blind Game Vote</h2>
+          <h2 className="text-lg font-semibold">
+            2. Blind Game Vote{nightLabel ? ` — ${nightLabel}` : ''}
+          </h2>
           <p className="text-sm text-gray-600">
             {votes.length} ballot{votes.length === 1 ? '' : 's'} locked in
             {minutes !== null && seconds !== null && !isRevealed
