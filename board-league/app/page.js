@@ -1,87 +1,66 @@
 'use client';
 
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { createClient } from '@supabase/supabase-js';
-import { BlindGameVoter } from '../components/BlindGameVoter';
+import BlindGameVoter from '../components/BlindGameVoter';
 
-const supabase = createClient(
-  process.env.NEXT_PUBLIC_SUPABASE_URL,
-  process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY
-);
-
-const DEFAULT_ROSTER = [
-  'Robinson',
-  'Chris',
-  'Jeff Waters',
-  'Jeff G',
-  'Roddy',
-  'Dylan',
-  'Eric',
-  'Boston Luke',
-  'Dan',
-  'Helmet',
-  'Matt Miller',
+const DEFAULT_PLAYERS = [
+  { id: 'local-0', name: 'Robinson', sheet_url: '', points: 0 },
+  { id: 'local-1', name: 'Chris', sheet_url: '', points: 0 },
+  { id: 'local-2', name: 'Jeff Waters', sheet_url: '', points: 0 },
+  { id: 'local-3', name: 'Jeff G', sheet_url: '', points: 0 },
+  { id: 'local-4', name: 'Roddy', sheet_url: '', points: 0 },
+  { id: 'local-5', name: 'Dylan', sheet_url: '', points: 0 },
+  { id: 'local-6', name: 'Eric', sheet_url: '', points: 0 },
+  { id: 'local-7', name: 'Boston Luke', sheet_url: '', points: 0 },
+  { id: 'local-8', name: 'Dan', sheet_url: '', points: 0 },
+  { id: 'local-9', name: 'Helmet', sheet_url: '', points: 0 },
+  { id: 'local-10', name: 'Matt Miller', sheet_url: '', points: 0 },
 ];
 
-export default function BoardLeaguePage() {
-  const [userId, setUserId] = useState(null);
-  const [userEmail, setUserEmail] = useState(null);
-  const [players, setPlayers] = useState([]);
-  const [activePlayerId, setActivePlayerId] = useState(null);
-  const [session, setSession] = useState(null);
-  const [games, setGames] = useState([]);
+const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
+const supabaseAnonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
+const supabase =
+  supabaseUrl && supabaseAnonKey
+    ? createClient(supabaseUrl, supabaseAnonKey)
+    : null;
+
+export default function HomePage() {
+  const [user, setUser] = useState(null);
+  const [players, setPlayers] = useState(DEFAULT_PLAYERS);
+  const [selectedPlayerId, setSelectedPlayerId] = useState('');
   const [sheetInput, setSheetInput] = useState('');
-  const [syncing, setSyncing] = useState(false);
-  const [statusNote, setStatusNote] = useState(null);
+  const [statusMessage, setStatusMessage] = useState('');
+  const [isSyncing, setIsSyncing] = useState(false);
+  const [games, setGames] = useState([]);
+  const [session, setSession] = useState(null);
+  const [votes, setVotes] = useState([]);
 
-  useEffect(() => {
-    supabase.auth.getUser().then(({ data }) => {
-      setUserId(data.user?.id ?? null);
-      setUserEmail(data.user?.email ?? null);
-    });
+  async function loadBoardData(preferredPlayerId) {
+    if (!supabase) return;
 
-    const { data: authListener } = supabase.auth.onAuthStateChange(
-      (_event, authSession) => {
-        setUserId(authSession?.user?.id ?? null);
-        setUserEmail(authSession?.user?.email ?? null);
-      }
-    );
-
-    loadInitialData();
-
-    return () => {
-      authListener.subscription.unsubscribe();
-    };
-  }, []);
-
-  const loadInitialData = async () => {
-    const { data: sessionRows } = await supabase
-      .from('game_sessions')
-      .select('*')
-      .order('created_at', { ascending: false })
-      .limit(1);
-
-    if (sessionRows && sessionRows.length > 0) {
-      setSession(sessionRows[0]);
-    }
-
-    const { data: playerRows } = await supabase
+    const { data: playerRows, error: playerErr } = await supabase
       .from('players')
       .select('*')
       .order('name', { ascending: true });
 
-    if (playerRows && playerRows.length > 0) {
+    let activePlayers = DEFAULT_PLAYERS;
+    if (!playerErr && playerRows && playerRows.length > 0) {
+      activePlayers = playerRows;
       setPlayers(playerRows);
     } else {
-      setPlayers(
-        DEFAULT_ROSTER.map((name, idx) => ({
-          id: `local-${idx}`,
-          name,
-          sheet_url: null,
-          auth_user_id: null,
-          points: 0,
-        }))
-      );
+      setPlayers(DEFAULT_PLAYERS);
+    }
+
+    const chosenId =
+      preferredPlayerId ||
+      selectedPlayerId ||
+      (activePlayers[0] ? activePlayers[0].id : '');
+
+    if (chosenId) {
+      setSelectedPlayerId(chosenId);
+      const matched = activePlayers.find((p) => p.id === chosenId);
+      setSheetInput(matched?.sheet_url || '');
     }
 
     const { data: gameRows } = await supabase
@@ -89,215 +68,246 @@ export default function BoardLeaguePage() {
       .select('*')
       .order('name', { ascending: true });
 
-    if (gameRows) {
-      setGames(
-        gameRows.map((g) => ({
-          id: String(g.id),
-          name: g.name,
-          minPlayers: g.min_players,
-          maxPlayers: g.max_players,
-          ownerName: g.owner_name,
-        }))
-      );
+    setGames(gameRows || []);
+
+    const { data: sessionRows } = await supabase
+      .from('game_sessions')
+      .select('*')
+      .order('created_at', { ascending: false })
+      .limit(1);
+
+    const currentSession = sessionRows && sessionRows[0] ? sessionRows[0] : null;
+    setSession(currentSession);
+
+    if (currentSession) {
+      const { data: voteRows } = await supabase
+        .from('session_votes')
+        .select('*')
+        .eq('session_id', currentSession.id);
+      setVotes(voteRows || []);
+    } else {
+      setVotes([]);
     }
-  };
+  }
 
   useEffect(() => {
-    if (!userId || players.length === 0) return;
-    const claimed = players.find((p) => p.auth_user_id === userId);
-    if (claimed) {
-      setActivePlayerId(claimed.id);
-      setSheetInput(claimed.sheet_url ?? '');
-    }
-  }, [userId, players]);
+    loadBoardData();
 
-  const playerNameById = useMemo(() => {
-    const map = {};
-    for (const p of players) {
-      map[p.id] = p.name;
-    }
-    return map;
-  }, [players]);
+    if (!supabase) return;
+    supabase.auth.getUser().then(({ data }) => {
+      setUser(data?.user || null);
+    });
 
-  const handleSignIn = async () => {
+    const { data: authListener } = supabase.auth.onAuthStateChange(
+      (_event, authSession) => {
+        setUser(authSession?.user || null);
+      }
+    );
+
+    return () => {
+      authListener?.subscription?.unsubscribe();
+    };
+  }, []);
+
+  async function handleSignIn() {
+    if (!supabase) return;
     await supabase.auth.signInWithOAuth({
       provider: 'google',
       options: {
-        redirectTo: `${window.location.origin}/`,
+        redirectTo:
+          typeof window !== 'undefined' ? window.location.origin : undefined,
       },
     });
-  };
+  }
 
-  const handleSignOut = async () => {
+  async function handleSignOut() {
+    if (!supabase) return;
     await supabase.auth.signOut();
-    setActivePlayerId(null);
-  };
+    setUser(null);
+  }
 
-  const handleClaimPlayer = async (playerId) => {
-    setActivePlayerId(playerId);
-    const chosen = players.find((p) => p.id === playerId);
-    setSheetInput(chosen?.sheet_url ?? '');
+  function handleSelectPlayer(player) {
+    setSelectedPlayerId(player.id);
+    setSheetInput(player.sheet_url || '');
+    setStatusMessage('');
+  }
 
-    if (userId && !playerId.startsWith('local-')) {
-      await supabase
-        .from('players')
-        .update({ auth_user_id: userId })
-        .eq('id', playerId);
-      await loadInitialData();
+  async function handleSaveAndSyncSheet(e) {
+    e.preventDefault();
+    if (!selectedPlayerId) {
+      setStatusMessage('Pick a player name first.');
+      return;
     }
-  };
 
-  const handleSaveAndSyncSheet = async () => {
-    if (!activePlayerId) return;
-    setSyncing(true);
-    setStatusNote(null);
+    const trimmedUrl = sheetInput.trim();
+    setIsSyncing(true);
+    setStatusMessage('');
 
     try {
-      if (!activePlayerId.startsWith('local-')) {
+      if (supabase && !String(selectedPlayerId).startsWith('local-')) {
         await supabase
           .from('players')
-          .update({ sheet_url: sheetInput.trim() })
-          .eq('id', activePlayerId);
+          .update({
+            sheet_url: trimmedUrl || null,
+            auth_user_id: user?.id || null,
+          })
+          .eq('id', selectedPlayerId);
+      }
+
+      if (!trimmedUrl) {
+        setStatusMessage('Cleared sheet URL.');
+        await loadBoardData(selectedPlayerId);
+        return;
       }
 
       const res = await fetch('/api/sync-sheets', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          playerId: activePlayerId,
-          sheetUrl: sheetInput.trim(),
+          playerId: selectedPlayerId,
+          sheetUrl: trimmedUrl,
         }),
       });
 
-      if (res.ok) {
-        setStatusNote('Sheet saved and synced.');
-        await loadInitialData();
-      } else {
-        setStatusNote('Saved link. Refresh to check synced games.');
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setStatusMessage(
+          data?.error || 'Could not sync sheet. Check sharing and try again.'
+        );
+        return;
       }
-    } catch {
-      setStatusNote('Could not reach sync endpoint.');
-    } finally {
-      setSyncing(false);
-    }
-  };
 
-  const activePlayer = players.find((p) => p.id === activePlayerId) ?? null;
+      setStatusMessage(
+        `Synced ${data?.synced ?? 0} game${data?.synced === 1 ? '' : 's'}.`
+      );
+      await loadBoardData(selectedPlayerId);
+    } catch (err) {
+      setStatusMessage(err?.message || 'Error syncing sheet.');
+    } finally {
+      setIsSyncing(false);
+    }
+  }
+
+  const activePlayer = players.find((p) => p.id === selectedPlayerId) || null;
+  const standings = [...players].sort(
+    (a, b) => (b.points || 0) - (a.points || 0) || a.name.localeCompare(b.name)
+  );
 
   return (
-    <main className="mx-auto max-w-3xl space-y-6 p-4 sm:p-6">
-      <header className="flex flex-wrap items-center justify-between gap-3 border-b pb-4">
+    <main className="mx-auto max-w-4xl space-y-6 p-6">
+      <header className="flex items-center justify-between border-b pb-4">
         <div>
           <h1 className="text-2xl font-bold tracking-tight">Board</h1>
-          <p className="text-sm text-neutral-500">
+          <p className="text-sm text-gray-600">
             Weekly slate voting, table splits &amp; 7/5/3 standings
           </p>
         </div>
-
-        {userId ? (
-          <div className="flex items-center gap-3">
-            <span className="text-xs text-neutral-600">{userEmail}</span>
+        <div className="flex items-center gap-3">
+          {user ? (
+            <>
+              <span className="text-sm text-gray-600">{user.email}</span>
+              <button
+                type="button"
+                onClick={handleSignOut}
+                className="rounded-lg border px-3 py-1.5 text-sm font-medium hover:bg-gray-50"
+              >
+                Sign out
+              </button>
+            </>
+          ) : (
             <button
               type="button"
-              onClick={handleSignOut}
-              className="rounded-lg border px-3 py-1.5 text-xs font-medium"
+              onClick={handleSignIn}
+              className="rounded-lg border px-3 py-1.5 text-sm font-medium hover:bg-gray-50"
             >
-              Sign out
+              Sign in with Google
             </button>
-          </div>
-        ) : (
-          <button
-            type="button"
-            onClick={handleSignIn}
-            className="rounded-lg bg-black px-4 py-2 text-sm font-medium text-white"
-          >
-            Sign in with Google
-          </button>
-        )}
+          )}
+        </div>
       </header>
 
-      <section className="space-y-3 rounded-xl border p-4">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <h2 className="text-base font-semibold">1. Claim Your Name &amp; Shelf</h2>
+      <section className="space-y-4 rounded-xl border p-5">
+        <div className="flex items-center justify-between">
+          <h2 className="text-lg font-semibold">1. Claim Your Name &amp; Shelf</h2>
           {activePlayer && (
-            <span className="rounded-full bg-neutral-100 px-3 py-1 text-xs font-medium">
+            <span className="rounded-full bg-gray-100 px-3 py-1 text-xs font-medium text-gray-800">
               Playing as {activePlayer.name}
             </span>
           )}
         </div>
 
         <div className="flex flex-wrap gap-2">
-          {players.map((p) => (
-            <button
-              key={p.id}
-              type="button"
-              onClick={() => handleClaimPlayer(p.id)}
-              className={`rounded-lg border px-3 py-1.5 text-sm ${
-                activePlayerId === p.id
-                  ? 'border-black bg-black text-white'
-                  : 'border-neutral-300 bg-white text-neutral-800'
-              }`}
-            >
-              {p.name}
-            </button>
-          ))}
+          {players.map((player) => {
+            const isSelected = player.id === selectedPlayerId;
+            return (
+              <button
+                key={player.id}
+                type="button"
+                onClick={() => handleSelectPlayer(player)}
+                className={`rounded-lg border px-3 py-1.5 text-sm font-medium transition ${
+                  isSelected
+                    ? 'border-black bg-black text-white'
+                    : 'border-gray-300 bg-white text-gray-900 hover:bg-gray-50'
+                }`}
+              >
+                {player.name}
+              </button>
+            );
+          })}
         </div>
 
-        {activePlayer && (
-          <div className="flex flex-col gap-2 pt-2 sm:flex-row">
-            <input
-              type="url"
-              value={sheetInput}
-              onChange={(e) => setSheetInput(e.target.value)}
-              placeholder="Paste your Google Sheet URL (Shelf tab, Anyone with link can view)"
-              className="flex-1 rounded-lg border px-3 py-2 text-sm"
-            />
-            <button
-              type="button"
-              onClick={handleSaveAndSyncSheet}
-              disabled={syncing}
-              className="rounded-lg bg-neutral-900 px-4 py-2 text-sm font-medium text-white disabled:opacity-50"
-            >
-              {syncing ? 'Syncing...' : 'Save & Sync'}
-            </button>
-          </div>
-        )}
+        <form onSubmit={handleSaveAndSyncSheet} className="flex gap-2">
+          <label htmlFor="sheet-url" className="sr-only">
+            Google Sheet URL
+          </label>
+          <input
+            id="sheet-url"
+            name="sheetUrl"
+            type="url"
+            value={sheetInput}
+            onChange={(e) => setSheetInput(e.target.value)}
+            placeholder="Paste your Google Sheet URL (Shelf tab, Anyone with link can view)"
+            className="flex-1 rounded-lg border border-gray-300 px-3 py-2 text-sm"
+          />
+          <button
+            type="submit"
+            disabled={isSyncing}
+            className="rounded-lg bg-black px-4 py-2 text-sm font-medium text-white hover:bg-gray-800 disabled:opacity-50"
+          >
+            {isSyncing ? 'Syncing...' : 'Save & Sync'}
+          </button>
+        </form>
 
-        {statusNote && <p className="text-xs text-neutral-600">{statusNote}</p>}
+        {statusMessage && (
+          <p className="text-sm text-gray-700">{statusMessage}</p>
+        )}
       </section>
 
-      {session ? (
-        <BlindGameVoter
-          supabase={supabase}
-          initialSession={session}
-          currentUserId={userId}
-          activePlayerId={activePlayerId}
-          playerNameById={playerNameById}
-          games={games}
-        />
-      ) : (
-        <section className="rounded-xl border p-4 text-sm text-neutral-500">
-          Loading active voting session...
-        </section>
-      )}
+      <BlindGameVoter
+        players={players}
+        games={games}
+        session={session}
+        votes={votes}
+        selectedPlayerId={selectedPlayerId}
+        userId={user?.id || null}
+        onRefresh={() => loadBoardData(selectedPlayerId)}
+      />
 
-      <section className="space-y-3 rounded-xl border p-4">
-        <h2 className="text-base font-semibold">Season Standings (7 / 5 / 3)</h2>
+      <section className="space-y-3 rounded-xl border p-5">
+        <h2 className="text-lg font-semibold">Season Standings (7 / 5 / 3)</h2>
         <div className="divide-y rounded-lg border">
-          {[...players]
-            .sort((a, b) => b.points - a.points || a.name.localeCompare(b.name))
-            .map((p, idx) => (
-              <div
-                key={p.id}
-                className="flex items-center justify-between px-4 py-2 text-sm"
-              >
-                <span>
-                  <strong className="mr-2 text-neutral-400">#{idx + 1}</strong>
-                  {p.name}
-                </span>
-                <span className="font-semibold tabular-nums">{p.points} pts</span>
+          {standings.map((player, index) => (
+            <div
+              key={player.id}
+              className="flex items-center justify-between px-4 py-2.5 text-sm"
+            >
+              <div className="flex items-center gap-3">
+                <span className="text-gray-400">#{index + 1}</span>
+                <span className="font-medium">{player.name}</span>
               </div>
-            ))}
+              <span className="font-semibold">{player.points || 0} pts</span>
+            </div>
+          ))}
         </div>
       </section>
     </main>
