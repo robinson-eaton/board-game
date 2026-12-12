@@ -181,6 +181,13 @@ export default function BlindGameVoter({
     .filter((item) => item.game)
     .sort((a, b) => b.count - a.count);
 
+  const lockVoteDisabled =
+    isLocked ||
+    !isOptedIn ||
+    !playerOnActiveTable ||
+    games.length === 0 ||
+    isSubmitting;
+
   return (
     <section className="ma-card">
       <div className="ma-card-inner space-y-4">
@@ -208,13 +215,14 @@ export default function BlindGameVoter({
 
           <div className="flex flex-wrap items-center gap-2">
             <span
-              className={`rounded-full border-2 border-black px-3 py-1 text-xs font-extrabold ${
+              style={
                 isRevealed
-                  ? 'bg-emerald-200 text-zinc-950'
+                  ? { backgroundColor: '#bbf7d0', color: '#111111' }
                   : isLocked
-                    ? 'bg-zinc-900 text-white'
-                    : 'bg-white text-zinc-950'
-              }`}
+                    ? { backgroundColor: '#18181b', color: '#ffffff' }
+                    : { backgroundColor: '#ffffff', color: '#111111' }
+              }
+              className="rounded-full border-2 border-black px-3 py-1 text-xs font-extrabold"
             >
               {isRevealed
                 ? 'Results Open'
@@ -227,7 +235,8 @@ export default function BlindGameVoter({
                 type="button"
                 onClick={handleReveal}
                 disabled={isAdminAction}
-                className="ma-pill rounded-xl bg-white px-3 py-1.5 text-xs font-extrabold text-zinc-900 hover:bg-zinc-100 disabled:opacity-50"
+                style={{ backgroundColor: '#ffffff', color: '#111111' }}
+                className="ma-pill rounded-xl px-3 py-1.5 text-xs font-extrabold hover:opacity-90 disabled:opacity-50"
               >
                 Reveal All Votes Now
               </button>
@@ -236,7 +245,8 @@ export default function BlindGameVoter({
               type="button"
               onClick={handleNewRound}
               disabled={isAdminAction}
-              className="ma-pill rounded-xl bg-white px-3 py-1.5 text-xs font-extrabold text-zinc-900 hover:bg-zinc-100 disabled:opacity-50"
+              style={{ backgroundColor: '#ffffff', color: '#111111' }}
+              className="ma-pill rounded-xl px-3 py-1.5 text-xs font-extrabold hover:opacity-90 disabled:opacity-50"
             >
               New Round
             </button>
@@ -248,22 +258,24 @@ export default function BlindGameVoter({
             <button
               type="button"
               onClick={() => onSelectTable(1)}
-              className={`ma-pill rounded-xl px-3.5 py-1.5 text-xs font-extrabold uppercase tracking-wide ${
+              style={
                 activeTable === 1
-                  ? 'bg-amber-400 text-zinc-950'
-                  : 'bg-white text-zinc-800 hover:bg-zinc-100'
-              }`}
+                  ? { backgroundColor: '#facc15', color: '#111111' }
+                  : { backgroundColor: '#ffffff', color: '#111111' }
+              }
+              className="ma-pill rounded-xl px-3.5 py-1.5 text-xs font-extrabold uppercase tracking-wide hover:opacity-90"
             >
               Table 1 ({table1GameCount} games)
             </button>
             <button
               type="button"
               onClick={() => onSelectTable(2)}
-              className={`ma-pill rounded-xl px-3.5 py-1.5 text-xs font-extrabold uppercase tracking-wide ${
+              style={
                 activeTable === 2
-                  ? 'bg-amber-400 text-zinc-950'
-                  : 'bg-white text-zinc-800 hover:bg-zinc-100'
-              }`}
+                  ? { backgroundColor: '#facc15', color: '#111111' }
+                  : { backgroundColor: '#ffffff', color: '#111111' }
+              }
+              className="ma-pill rounded-xl px-3.5 py-1.5 text-xs font-extrabold uppercase tracking-wide hover:opacity-90"
             >
               Table 2 ({table2GameCount} games)
             </button>
@@ -271,7 +283,10 @@ export default function BlindGameVoter({
         )}
 
         {!isOptedIn && activePlayer && !isLocked && (
-          <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border-2 border-black bg-white px-4 py-3 text-sm font-semibold text-zinc-950 shadow-[0_2px_0_#111]">
+          <div
+            style={{ backgroundColor: '#ffffff', color: '#111111' }}
+            className="flex flex-wrap items-center justify-between gap-3 rounded-xl border-2 border-black px-4 py-3 text-sm font-semibold shadow-[0_2px_0_#111]"
+          >
             <span>
               Opt in as{' '}
               <strong className="font-extrabold">{activePlayer.name}</strong> in
@@ -281,7 +296,8 @@ export default function BlindGameVoter({
               <button
                 type="button"
                 onClick={onOptIn}
-                className="ma-pill rounded-xl bg-emerald-700 px-4 py-1.5 text-xs font-extrabold uppercase tracking-wide text-white hover:bg-emerald-800"
+                style={{ backgroundColor: '#15803d', color: '#ffffff' }}
+                className="ma-pill rounded-xl px-4 py-1.5 text-xs font-extrabold uppercase tracking-wide hover:opacity-90"
               >
                 Opt In Now
               </button>
@@ -290,7 +306,10 @@ export default function BlindGameVoter({
         )}
 
         {isOptedIn && isTwoTableMode && activePlayer && !playerOnActiveTable && !isLocked && (
-          <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border-2 border-black bg-white px-4 py-2.5 text-xs font-semibold text-zinc-800">
+          <div
+            style={{ backgroundColor: '#ffffff', color: '#111111' }}
+            className="flex flex-wrap items-center justify-between gap-3 rounded-xl border-2 border-black px-4 py-2.5 text-xs font-semibold"
+          >
             <span>
               <strong>{activePlayer.name}</strong> is on{' '}
               <strong>Table {playerTableNumber}</strong>. Switch tabs above to
@@ -300,7 +319,8 @@ export default function BlindGameVoter({
               <button
                 type="button"
                 onClick={() => onSelectTable(playerTableNumber)}
-                className="ma-pill rounded-lg bg-zinc-900 px-3 py-1 text-xs font-extrabold text-white hover:bg-zinc-800"
+                style={{ backgroundColor: '#18181b', color: '#ffffff' }}
+                className="ma-pill rounded-lg px-3 py-1 text-xs font-extrabold hover:opacity-90"
               >
                 Go to Table {playerTableNumber}
               </button>
@@ -317,13 +337,7 @@ export default function BlindGameVoter({
             name="gameId"
             value={selectedGameId}
             onChange={(e) => setSelectedGameId(e.target.value)}
-            disabled={
-              isLocked ||
-              !isOptedIn ||
-              !playerOnActiveTable ||
-              games.length === 0 ||
-              isSubmitting
-            }
+            disabled={lockVoteDisabled}
             className="ma-input min-w-[220px] flex-1 px-3.5 py-2.5 text-sm font-bold disabled:bg-zinc-200 disabled:text-zinc-500"
           >
             {games.length === 0 ? (
@@ -343,14 +357,13 @@ export default function BlindGameVoter({
 
           <button
             type="submit"
-            disabled={
-              isLocked ||
-              !isOptedIn ||
-              !playerOnActiveTable ||
-              games.length === 0 ||
-              isSubmitting
+            disabled={lockVoteDisabled}
+            style={
+              lockVoteDisabled
+                ? { backgroundColor: '#e4e4e7', color: '#71717a' }
+                : { backgroundColor: '#facc15', color: '#111111' }
             }
-            className="ma-pill rounded-xl bg-amber-400 px-5 py-2.5 text-sm font-extrabold uppercase tracking-wide text-zinc-950 hover:bg-amber-300 disabled:opacity-50"
+            className="ma-pill rounded-xl px-5 py-2.5 text-sm font-extrabold uppercase tracking-wide hover:opacity-90 disabled:opacity-60"
           >
             {isLocked
               ? 'Voting Locked'
@@ -378,9 +391,12 @@ export default function BlindGameVoter({
                 {rankedResults.map(({ game, count }, idx) => (
                   <div
                     key={game.id}
-                    className={`flex items-center justify-between rounded-xl border-2 border-black px-3.5 py-2 text-sm font-extrabold ${
-                      idx === 0 ? 'bg-amber-300 text-zinc-950' : 'bg-white text-zinc-950'
-                    }`}
+                    style={
+                      idx === 0
+                        ? { backgroundColor: '#fde047', color: '#111111' }
+                        : { backgroundColor: '#ffffff', color: '#111111' }
+                    }
+                    className="flex items-center justify-between rounded-xl border-2 border-black px-3.5 py-2 text-sm font-extrabold"
                   >
                     <span>{game.name}</span>
                     <span>
