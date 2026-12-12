@@ -167,138 +167,155 @@ export default function BlindGameVoter({
   const seconds = remainingSec !== null ? remainingSec % 60 : null;
 
   return (
-    <section className="space-y-4 rounded-xl border p-5">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div>
-          <h2 className="text-lg font-semibold">
-            3. Blind Game Vote{nightLabel ? ` — ${nightLabel}` : ''}
-          </h2>
-          <p className="text-sm text-gray-600">
-            {votes.length} ballot{votes.length === 1 ? '' : 's'} locked in
-            {minutes !== null && seconds !== null && !isRevealed
-              ? ` · ${minutes}:${String(seconds).padStart(2, '0')} left`
-              : ''}
-            {isRevealed ? ' · Revealed' : ''}
-          </p>
-        </div>
+    <section className="ma-card">
+      <div className="ma-card-inner space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h2
+              className="ma-title text-xl font-bold uppercase tracking-wide text-zinc-900"
+              style={{ textShadow: 'none' }}
+            >
+              3. Blind Game Vote{nightLabel ? ` — ${nightLabel}` : ''}
+            </h2>
+            <p className="text-sm font-semibold text-zinc-700">
+              {votes.length} ballot{votes.length === 1 ? '' : 's'} locked in
+              {minutes !== null && seconds !== null && !isRevealed
+                ? ` · ${minutes}:${String(seconds).padStart(2, '0')} left`
+                : ''}
+              {isRevealed ? ' · Revealed' : ''}
+            </p>
+          </div>
 
-        <div className="flex items-center gap-2">
-          <span className="rounded-full bg-gray-100 px-3 py-1 text-xs font-medium text-gray-800">
-            {isRevealed ? 'Results Open' : 'Secret Ballot'}
-          </span>
-          {session?.id && !isRevealed && (
+          <div className="flex flex-wrap items-center gap-2">
+            <span
+              className={`rounded-full border-2 border-black px-3 py-1 text-xs font-extrabold ${
+                isRevealed ? 'bg-[#86efac] text-black' : 'bg-white text-black'
+              }`}
+            >
+              {isRevealed ? 'Results Open' : 'Secret Ballot'}
+            </span>
+            {session?.id && !isRevealed && (
+              <button
+                type="button"
+                onClick={handleReveal}
+                disabled={isAdminAction}
+                className="ma-pill rounded-xl bg-white px-3 py-1.5 text-xs font-extrabold text-zinc-900 hover:bg-amber-50 disabled:opacity-50"
+              >
+                Reveal All Votes Now
+              </button>
+            )}
             <button
               type="button"
-              onClick={handleReveal}
+              onClick={handleNewRound}
               disabled={isAdminAction}
-              className="rounded-lg border px-3 py-1.5 text-xs font-medium hover:bg-gray-50 disabled:opacity-50"
+              className="ma-pill rounded-xl bg-white px-3 py-1.5 text-xs font-extrabold text-zinc-900 hover:bg-amber-50 disabled:opacity-50"
             >
-              Reveal All Votes Now
+              New Round
             </button>
-          )}
-          <button
-            type="button"
-            onClick={handleNewRound}
-            disabled={isAdminAction}
-            className="rounded-lg border px-3 py-1.5 text-xs font-medium hover:bg-gray-50 disabled:opacity-50"
-          >
-            New Round
-          </button>
-        </div>
-      </div>
-
-      {!isOptedIn && activePlayer && (
-        <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">
-          <span>
-            Opt in as <strong>{activePlayer.name}</strong> in Step 2 above to
-            add your games to the slate and cast a vote.
-          </span>
-          {onOptIn && (
-            <button
-              type="button"
-              onClick={onOptIn}
-              className="rounded-lg bg-black px-3 py-1.5 text-xs font-medium text-white hover:bg-gray-800"
-            >
-              Opt In Now
-            </button>
-          )}
-        </div>
-      )}
-
-      <form onSubmit={handleLockVote} className="flex flex-wrap gap-2">
-        <label htmlFor="game-vote-select" className="sr-only">
-          Choose a game from opted-in shelves
-        </label>
-        <select
-          id="game-vote-select"
-          name="gameId"
-          value={selectedGameId}
-          onChange={(e) => setSelectedGameId(e.target.value)}
-          disabled={!isOptedIn || games.length === 0 || isSubmitting}
-          className="flex-1 rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm disabled:bg-gray-100"
-        >
-          {games.length === 0 ? (
-            <option value="">
-              No games available yet (opt in players with synced shelves)...
-            </option>
-          ) : (
-            games.map((game) => (
-              <option key={game.id} value={game.id}>
-                {game.name} ({game.min_players}–{game.max_players}p ·{' '}
-                {game.owner_name})
-              </option>
-            ))
-          )}
-        </select>
-
-        <button
-          type="submit"
-          disabled={!isOptedIn || games.length === 0 || isSubmitting}
-          className="rounded-lg bg-black px-4 py-2 text-sm font-medium text-white hover:bg-gray-800 disabled:opacity-50"
-        >
-          {existingVote ? 'Update Vote' : 'Lock In Vote'}
-        </button>
-      </form>
-
-      {message && <p className="text-sm text-gray-700">{message}</p>}
-
-      {isRevealed && (
-        <div className="space-y-3 border-t pt-4">
-          <h3 className="text-sm font-semibold">Vote Tally</h3>
-          {rankedResults.length === 0 ? (
-            <p className="text-sm text-gray-500">No votes cast this round.</p>
-          ) : (
-            <div className="space-y-1.5">
-              {rankedResults.map(({ game, count }) => (
-                <div
-                  key={game.id}
-                  className="flex items-center justify-between rounded-lg bg-gray-50 px-3 py-2 text-sm"
-                >
-                  <span className="font-medium">{game.name}</span>
-                  <span>
-                    {count} vote{count === 1 ? '' : 's'}
-                  </span>
-                </div>
-              ))}
-            </div>
-          )}
-
-          <div className="space-y-1 pt-2">
-            <h4 className="text-xs font-semibold uppercase tracking-wide text-gray-500">
-              Ballots
-            </h4>
-            {votes.map((v) => {
-              const p = playerMap.get(v.player_id);
-              const g = gameMap.get(v.game_id);
-              return (
-                <div key={v.id} className="text-xs text-gray-700">
-                  {p?.name || 'Unknown'} &rarr; {g?.name || 'Unknown'}
-                </div>
-              );
-            })}
           </div>
         </div>
-      )}
+
+        {!isOptedIn && activePlayer && (
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border-2 border-black bg-[#fef08a] px-4 py-3 text-sm font-semibold text-black">
+            <span>
+              Opt in as <strong>{activePlayer.name}</strong> in Step 2 above to
+              add your games to the slate and cast a vote.
+            </span>
+            {onOptIn && (
+              <button
+                type="button"
+                onClick={onOptIn}
+                className="ma-pill rounded-xl bg-black px-3.5 py-1.5 text-xs font-extrabold text-white hover:bg-zinc-800"
+              >
+                Opt In Now
+              </button>
+            )}
+          </div>
+        )}
+
+        <form onSubmit={handleLockVote} className="flex flex-wrap gap-2.5">
+          <label htmlFor="game-vote-select" className="sr-only">
+            Choose a game from opted-in shelves
+          </label>
+          <select
+            id="game-vote-select"
+            name="gameId"
+            value={selectedGameId}
+            onChange={(e) => setSelectedGameId(e.target.value)}
+            disabled={!isOptedIn || games.length === 0 || isSubmitting}
+            className="ma-input min-w-[220px] flex-1 px-3.5 py-2.5 text-sm font-bold disabled:bg-zinc-200 disabled:text-zinc-500"
+          >
+            {games.length === 0 ? (
+              <option value="">
+                No games available yet (opt in players with synced shelves)...
+              </option>
+            ) : (
+              games.map((game) => (
+                <option key={game.id} value={game.id}>
+                  {game.name} ({game.min_players}–{game.max_players}p ·{' '}
+                  {game.owner_name})
+                </option>
+              ))
+            )}
+          </select>
+
+          <button
+            type="submit"
+            disabled={!isOptedIn || games.length === 0 || isSubmitting}
+            className="ma-pill rounded-xl bg-[#facc15] px-5 py-2.5 text-sm font-extrabold uppercase tracking-wide text-black hover:bg-yellow-300 disabled:opacity-50"
+          >
+            {existingVote ? 'Update Vote' : 'Lock In Vote'}
+          </button>
+        </form>
+
+        {message && (
+          <p className="text-sm font-semibold text-zinc-800">{message}</p>
+        )}
+
+        {isRevealed && (
+          <div className="space-y-3 border-t-2 border-black/15 pt-4">
+            <h3 className="text-xs font-extrabold uppercase tracking-wide text-zinc-600">
+              Vote Tally
+            </h3>
+            {rankedResults.length === 0 ? (
+              <p className="text-sm font-semibold text-zinc-600">
+                No votes cast this round.
+              </p>
+            ) : (
+              <div className="space-y-2">
+                {rankedResults.map(({ game, count }, idx) => (
+                  <div
+                    key={game.id}
+                    className={`flex items-center justify-between rounded-xl border-2 border-black px-3.5 py-2 text-sm font-extrabold ${
+                      idx === 0 ? 'bg-[#fde047]' : 'bg-white'
+                    }`}
+                  >
+                    <span>{game.name}</span>
+                    <span>
+                      {count} vote{count === 1 ? '' : 's'}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            <div className="space-y-1 pt-2">
+              <h4 className="text-xs font-extrabold uppercase tracking-wide text-zinc-600">
+                Ballots
+              </h4>
+              {votes.map((v) => {
+                const p = playerMap.get(v.player_id);
+                const g = gameMap.get(v.game_id);
+                return (
+                  <div key={v.id} className="text-xs font-bold text-zinc-800">
+                    {p?.name || 'Unknown'} &rarr; {g?.name || 'Unknown'}
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        )}
+      </div>
     </section>
   );
 }
