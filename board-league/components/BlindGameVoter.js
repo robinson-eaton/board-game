@@ -19,6 +19,15 @@ export default function BlindGameVoter({
   selectedPlayerId = '',
   isOptedIn = false,
   onOptIn,
+  isLocked = false,
+  countdownText = null,
+  isTwoTableMode = false,
+  activeTable = 1,
+  onSelectTable,
+  playerTableNumber = 1,
+  tablePlayerIds = new Set(),
+  table1GameCount = 0,
+  table2GameCount = 0,
   nightId = '',
   nightLabel = '',
   userId = null,
@@ -28,14 +37,14 @@ export default function BlindGameVoter({
   const [message, setMessage] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isAdminAction, setIsAdminAction] = useState(false);
-  const [now, setNow] = useState(() => Date.now());
 
-  useEffect(() => {
-    const timer = setInterval(() => setNow(Date.now()), 1000);
-    return () => clearInterval(timer);
-  }, []);
+  const sessionVotes = session?.id
+    ? votes.filter((v) => v.session_id === session.id)
+    : votes;
 
-  const existingVote = votes.find((v) => v.player_id === selectedPlayerId);
+  const existingVote = sessionVotes.find(
+    (v) => v.player_id === selectedPlayerId
+  );
 
   useEffect(() => {
     if (
@@ -51,12 +60,8 @@ export default function BlindGameVoter({
   }, [existingVote, games, selectedGameId]);
 
   const isRevealed = session?.status === 'revealed';
-  const closesAtMs = session?.closes_at
-    ? new Date(session.closes_at).getTime()
-    : null;
-  const remainingSec = closesAtMs
-    ? Math.max(0, Math.floor((closesAtMs - now) / 1000))
-    : null;
+  const playerOnActiveTable =
+    !isTwoTableMode || tablePlayerIds.has(selectedPlayerId);
 
   async function handleLockVote(e) {
     e.preventDefault();
@@ -64,8 +69,18 @@ export default function BlindGameVoter({
       setMessage('Supabase is not configured.');
       return;
     }
+    if (isLocked) {
+      setMessage('Voting locked at 5:00 PM Thursday.');
+      return;
+    }
     if (!isOptedIn) {
       setMessage('Opt in for this Thursday above before locking in a vote.');
+      return;
+    }
+    if (isTwoTableMode && !playerOnActiveTable) {
+      setMessage(
+        `You're assigned to Table ${playerTableNumber}. Switch to Table ${playerTableNumber} to cast your ballot.`
+      );
       return;
     }
     if (!session?.id) {
@@ -77,7 +92,7 @@ export default function BlindGameVoter({
       return;
     }
     if (!selectedGameId) {
-      setMessage('Choose a game from an opted-in shelf first.');
+      setMessage('Choose a game from this table’s opted-in shelves first.');
       return;
     }
 
@@ -132,6 +147,7 @@ export default function BlindGameVoter({
       const closesAt = new Date(Date.now() + 15 * 60 * 1000).toISOString();
       const { error } = await supabase.from('game_sessions').insert({
         night_id: nightId,
+        table_number: isTwoTableMode ? activeTable : 1,
         status: 'open',
         closes_at: closesAt,
       });
@@ -139,7 +155,9 @@ export default function BlindGameVoter({
       if (error) {
         setMessage(error.message);
       } else {
-        setMessage('Started a new 15-minute voting round for this date.');
+        setMessage(
+          `Started a new voting round${isTwoTableMode ? ` for Table ${activeTable}` : ''}.`
+        );
         if (onRefresh) await onRefresh();
       }
     } finally {
@@ -152,7 +170,7 @@ export default function BlindGameVoter({
   const activePlayer = playerMap.get(selectedPlayerId);
 
   const tally = new Map();
-  for (const v of votes) {
+  for (const v of sessionVotes) {
     tally.set(v.game_id, (tally.get(v.game_id) || 0) + 1);
   }
   const rankedResults = [...tally.entries()]
@@ -163,9 +181,6 @@ export default function BlindGameVoter({
     .filter((item) => item.game)
     .sort((a, b) => b.count - a.count);
 
-  const minutes = remainingSec !== null ? Math.floor(remainingSec / 60) : null;
-  const seconds = remainingSec !== null ? remainingSec % 60 : null;
-
   return (
     <section className="ma-card">
       <div className="ma-card-inner space-y-4">
@@ -175,13 +190,18 @@ export default function BlindGameVoter({
               className="ma-title text-xl font-bold uppercase tracking-wide text-zinc-900"
               style={{ textShadow: 'none' }}
             >
-              3. Blind Game Vote{nightLabel ? ` — ${nightLabel}` : ''}
+              3. Blind Game Vote
+              {isTwoTableMode ? ` · Table ${activeTable}` : ''}
+              {nightLabel ? ` — ${nightLabel}` : ''}
             </h2>
             <p className="text-sm font-semibold text-zinc-700">
-              {votes.length} ballot{votes.length === 1 ? '' : 's'} locked in
-              {minutes !== null && seconds !== null && !isRevealed
-                ? ` · ${minutes}:${String(seconds).padStart(2, '0')} left`
-                : ''}
+              {sessionVotes.length} ballot{sessionVotes.length === 1 ? '' : 's'}{' '}
+              locked in
+              {isLocked
+                ? ' · Locked at 5:00 PM'
+                : countdownText
+                  ? ` · ${countdownText} until 5:00 PM lock`
+                  : ''}
               {isRevealed ? ' · Revealed' : ''}
             </p>
           </div>
@@ -189,17 +209,25 @@ export default function BlindGameVoter({
           <div className="flex flex-wrap items-center gap-2">
             <span
               className={`rounded-full border-2 border-black px-3 py-1 text-xs font-extrabold ${
-                isRevealed ? 'bg-[#86efac] text-black' : 'bg-white text-black'
+                isRevealed
+                  ? 'bg-emerald-200 text-zinc-950'
+                  : isLocked
+                    ? 'bg-zinc-900 text-white'
+                    : 'bg-white text-zinc-950'
               }`}
             >
-              {isRevealed ? 'Results Open' : 'Secret Ballot'}
+              {isRevealed
+                ? 'Results Open'
+                : isLocked
+                  ? 'Ballots Locked'
+                  : 'Secret Ballot'}
             </span>
             {session?.id && !isRevealed && (
               <button
                 type="button"
                 onClick={handleReveal}
                 disabled={isAdminAction}
-                className="ma-pill rounded-xl bg-white px-3 py-1.5 text-xs font-extrabold text-zinc-900 hover:bg-amber-50 disabled:opacity-50"
+                className="ma-pill rounded-xl bg-white px-3 py-1.5 text-xs font-extrabold text-zinc-900 hover:bg-zinc-100 disabled:opacity-50"
               >
                 Reveal All Votes Now
               </button>
@@ -208,26 +236,73 @@ export default function BlindGameVoter({
               type="button"
               onClick={handleNewRound}
               disabled={isAdminAction}
-              className="ma-pill rounded-xl bg-white px-3 py-1.5 text-xs font-extrabold text-zinc-900 hover:bg-amber-50 disabled:opacity-50"
+              className="ma-pill rounded-xl bg-white px-3 py-1.5 text-xs font-extrabold text-zinc-900 hover:bg-zinc-100 disabled:opacity-50"
             >
               New Round
             </button>
           </div>
         </div>
 
-        {!isOptedIn && activePlayer && (
-          <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border-2 border-black bg-[#fef08a] px-4 py-3 text-sm font-semibold text-black">
+        {isTwoTableMode && onSelectTable && (
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => onSelectTable(1)}
+              className={`ma-pill rounded-xl px-3.5 py-1.5 text-xs font-extrabold uppercase tracking-wide ${
+                activeTable === 1
+                  ? 'bg-amber-400 text-zinc-950'
+                  : 'bg-white text-zinc-800 hover:bg-zinc-100'
+              }`}
+            >
+              Table 1 ({table1GameCount} games)
+            </button>
+            <button
+              type="button"
+              onClick={() => onSelectTable(2)}
+              className={`ma-pill rounded-xl px-3.5 py-1.5 text-xs font-extrabold uppercase tracking-wide ${
+                activeTable === 2
+                  ? 'bg-amber-400 text-zinc-950'
+                  : 'bg-white text-zinc-800 hover:bg-zinc-100'
+              }`}
+            >
+              Table 2 ({table2GameCount} games)
+            </button>
+          </div>
+        )}
+
+        {!isOptedIn && activePlayer && !isLocked && (
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border-2 border-black bg-white px-4 py-3 text-sm font-semibold text-zinc-950 shadow-[0_2px_0_#111]">
             <span>
-              Opt in as <strong>{activePlayer.name}</strong> in Step 2 above to
-              add your games to the slate and cast a vote.
+              Opt in as{' '}
+              <strong className="font-extrabold">{activePlayer.name}</strong> in
+              Step 2 above to add your games to the slate and cast a vote.
             </span>
             {onOptIn && (
               <button
                 type="button"
                 onClick={onOptIn}
-                className="ma-pill rounded-xl bg-black px-3.5 py-1.5 text-xs font-extrabold text-white hover:bg-zinc-800"
+                className="ma-pill rounded-xl bg-emerald-700 px-4 py-1.5 text-xs font-extrabold uppercase tracking-wide text-white hover:bg-emerald-800"
               >
                 Opt In Now
+              </button>
+            )}
+          </div>
+        )}
+
+        {isOptedIn && isTwoTableMode && activePlayer && !playerOnActiveTable && !isLocked && (
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border-2 border-black bg-white px-4 py-2.5 text-xs font-semibold text-zinc-800">
+            <span>
+              <strong>{activePlayer.name}</strong> is on{' '}
+              <strong>Table {playerTableNumber}</strong>. Switch tabs above to
+              vote on your table&apos;s slate.
+            </span>
+            {onSelectTable && (
+              <button
+                type="button"
+                onClick={() => onSelectTable(playerTableNumber)}
+                className="ma-pill rounded-lg bg-zinc-900 px-3 py-1 text-xs font-extrabold text-white hover:bg-zinc-800"
+              >
+                Go to Table {playerTableNumber}
               </button>
             )}
           </div>
@@ -242,12 +317,19 @@ export default function BlindGameVoter({
             name="gameId"
             value={selectedGameId}
             onChange={(e) => setSelectedGameId(e.target.value)}
-            disabled={!isOptedIn || games.length === 0 || isSubmitting}
+            disabled={
+              isLocked ||
+              !isOptedIn ||
+              !playerOnActiveTable ||
+              games.length === 0 ||
+              isSubmitting
+            }
             className="ma-input min-w-[220px] flex-1 px-3.5 py-2.5 text-sm font-bold disabled:bg-zinc-200 disabled:text-zinc-500"
           >
             {games.length === 0 ? (
               <option value="">
-                No games available yet (opt in players with synced shelves)...
+                No games on this table&apos;s slate yet (opt in players with
+                synced shelves)...
               </option>
             ) : (
               games.map((game) => (
@@ -261,10 +343,20 @@ export default function BlindGameVoter({
 
           <button
             type="submit"
-            disabled={!isOptedIn || games.length === 0 || isSubmitting}
-            className="ma-pill rounded-xl bg-[#facc15] px-5 py-2.5 text-sm font-extrabold uppercase tracking-wide text-black hover:bg-yellow-300 disabled:opacity-50"
+            disabled={
+              isLocked ||
+              !isOptedIn ||
+              !playerOnActiveTable ||
+              games.length === 0 ||
+              isSubmitting
+            }
+            className="ma-pill rounded-xl bg-amber-400 px-5 py-2.5 text-sm font-extrabold uppercase tracking-wide text-zinc-950 hover:bg-amber-300 disabled:opacity-50"
           >
-            {existingVote ? 'Update Vote' : 'Lock In Vote'}
+            {isLocked
+              ? 'Voting Locked'
+              : existingVote
+                ? 'Update Vote'
+                : 'Lock In Vote'}
           </button>
         </form>
 
@@ -275,7 +367,7 @@ export default function BlindGameVoter({
         {isRevealed && (
           <div className="space-y-3 border-t-2 border-black/15 pt-4">
             <h3 className="text-xs font-extrabold uppercase tracking-wide text-zinc-600">
-              Vote Tally
+              Vote Tally{isTwoTableMode ? ` · Table ${activeTable}` : ''}
             </h3>
             {rankedResults.length === 0 ? (
               <p className="text-sm font-semibold text-zinc-600">
@@ -287,7 +379,7 @@ export default function BlindGameVoter({
                   <div
                     key={game.id}
                     className={`flex items-center justify-between rounded-xl border-2 border-black px-3.5 py-2 text-sm font-extrabold ${
-                      idx === 0 ? 'bg-[#fde047]' : 'bg-white'
+                      idx === 0 ? 'bg-amber-300 text-zinc-950' : 'bg-white text-zinc-950'
                     }`}
                   >
                     <span>{game.name}</span>
@@ -303,7 +395,7 @@ export default function BlindGameVoter({
               <h4 className="text-xs font-extrabold uppercase tracking-wide text-zinc-600">
                 Ballots
               </h4>
-              {votes.map((v) => {
+              {sessionVotes.map((v) => {
                 const p = playerMap.get(v.player_id);
                 const g = gameMap.get(v.game_id);
                 return (
