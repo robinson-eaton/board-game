@@ -174,7 +174,6 @@ export default function HomePage() {
       .select('*')
       .order('name', { ascending: true });
 
-    // Auto-seed players in Supabase if empty so real UUIDs are always available
     if (!playerErr && (!playerRows || playerRows.length === 0)) {
       const { data: seededPlayers } = await supabase
         .from('players')
@@ -258,13 +257,15 @@ export default function HomePage() {
     const { data: rsvpRows, error: rsvpErr } = await supabase
       .from('night_rsvps')
       .select('*')
-      .eq('night_id', nightId);
+      .or(`game_night_id.eq.${nightId},night_id.eq.${nightId}`);
 
     if (rsvpErr) {
       setRsvpErrorMessage(`Could not load RSVPs: ${rsvpErr.message}`);
     }
 
-    const currentRsvps = rsvpRows || [];
+    const currentRsvps = (rsvpRows || []).filter(
+      (r) => r.is_attending !== false && r.status !== 'out'
+    );
     setRsvps(currentRsvps);
 
     const { data: sessionRows } = await supabase
@@ -383,7 +384,7 @@ export default function HomePage() {
     const existing = rsvps.find((r) => r.player_id === playerId);
     const suggestedTable = rsvps.length % 2 === 1 ? 2 : 1;
 
-    // Optimistic local update so UI responds instantaneously
+    // Optimistic local update so UI moves pills immediately
     if (existing) {
       setRsvps((prev) => prev.filter((r) => r.player_id !== playerId));
       setVotes((prev) => prev.filter((v) => v.player_id !== playerId));
@@ -391,10 +392,11 @@ export default function HomePage() {
       setRsvps((prev) => [
         ...prev,
         {
-          id: `temp-${playerId}`,
+          game_night_id: selectedNightId,
           night_id: selectedNightId,
           player_id: playerId,
           status: 'in',
+          is_attending: true,
           table_number: suggestedTable,
         },
       ]);
@@ -410,8 +412,8 @@ export default function HomePage() {
         const { error: delErr } = await supabase
           .from('night_rsvps')
           .delete()
-          .eq('night_id', selectedNightId)
-          .eq('player_id', playerId);
+          .eq('player_id', playerId)
+          .or(`game_night_id.eq.${selectedNightId},night_id.eq.${selectedNightId}`);
 
         if (delErr) {
           setRsvpErrorMessage(`Remove failed: ${delErr.message}`);
@@ -430,15 +432,22 @@ export default function HomePage() {
       } else {
         const { data: existingRows } = await supabase
           .from('night_rsvps')
-          .select('id')
-          .eq('night_id', selectedNightId)
-          .eq('player_id', playerId);
+          .select('player_id')
+          .eq('player_id', playerId)
+          .or(`game_night_id.eq.${selectedNightId},night_id.eq.${selectedNightId}`);
 
         if (existingRows && existingRows.length > 0) {
           const { error: updErr } = await supabase
             .from('night_rsvps')
-            .update({ status: 'in', table_number: suggestedTable })
-            .eq('id', existingRows[0].id);
+            .update({
+              game_night_id: selectedNightId,
+              night_id: selectedNightId,
+              status: 'in',
+              is_attending: true,
+              table_number: suggestedTable,
+            })
+            .eq('player_id', playerId)
+            .or(`game_night_id.eq.${selectedNightId},night_id.eq.${selectedNightId}`);
           if (updErr) {
             setRsvpErrorMessage(`Update failed: ${updErr.message}`);
           }
@@ -446,9 +455,11 @@ export default function HomePage() {
           const { error: insErr } = await supabase
             .from('night_rsvps')
             .insert({
+              game_night_id: selectedNightId,
               night_id: selectedNightId,
               player_id: playerId,
               status: 'in',
+              is_attending: true,
               table_number: suggestedTable,
             });
           if (insErr) {
@@ -488,8 +499,8 @@ export default function HomePage() {
       const { error } = await supabase
         .from('night_rsvps')
         .update({ table_number: nextTableNum })
-        .eq('night_id', selectedNightId)
-        .eq('player_id', playerId);
+        .eq('player_id', playerId)
+        .or(`game_night_id.eq.${selectedNightId},night_id.eq.${selectedNightId}`);
 
       if (error) {
         setRsvpErrorMessage(`Table switch failed: ${error.message}`);
