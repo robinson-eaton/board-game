@@ -27,7 +27,6 @@ body {
   text-shadow: 0 3px 0 #000000;
 }
 
-/* Mild Mile concentric 5-color rainbow card border + thick ink outline */
 .ma-card {
   position: relative;
   border-radius: 1.25rem;
