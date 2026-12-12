@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { createClient } from '@supabase/supabase-js';
 import BlindGameVoter from '../components/BlindGameVoter';
 
@@ -82,13 +82,13 @@ export default function HomePage() {
   const [thirdPlaceId, setThirdPlaceId] = useState('');
   const [scoreMessage, setScoreMessage] = useState('');
   const [isSavingScores, setIsSavingScores] = useState(false);
+  const gameInputRef = useRef(null);
 
   async function ensureUpcomingThursdayAndLoad(preferredNightId, preferredPlayerId) {
     if (!supabase) return;
 
     const upcomingThu = getUpcomingThursdayISO();
 
-    // Ensure the upcoming Thursday exists in game_nights
     let { data: existingNights } = await supabase
       .from('game_nights')
       .select('*')
@@ -98,7 +98,11 @@ export default function HomePage() {
     if (!nightRows.some((n) => n.night_date === upcomingThu)) {
       const { data: insertedNight } = await supabase
         .from('game_nights')
-        .insert({ night_date: upcomingThu, label: 'Thursday Night' })
+        .insert({
+          night_date: upcomingThu,
+          session_date: upcomingThu,
+          label: 'Thursday Night',
+        })
         .select('*')
         .single();
 
@@ -122,7 +126,6 @@ export default function HomePage() {
       setSelectedNightId(activeNightId);
     }
 
-    // Load players
     const { data: playerRows, error: playerErr } = await supabase
       .from('players')
       .select('*')
@@ -147,21 +150,18 @@ export default function HomePage() {
       setSheetInput(matched?.sheet_url || '');
     }
 
-    // Load games
     const { data: gameRows } = await supabase
       .from('games')
       .select('*')
       .order('name', { ascending: true });
     setGames(gameRows || []);
 
-    // Load all match results across the season
     const { data: resultRows } = await supabase
       .from('match_results')
       .select('*')
       .order('created_at', { ascending: true });
     setResults(resultRows || []);
 
-    // Load or auto-create the voting session for activeNightId
     if (activeNightId) {
       await loadSessionForNight(activeNightId);
     }
@@ -247,7 +247,11 @@ export default function HomePage() {
 
     const { data: created, error } = await supabase
       .from('game_nights')
-      .insert({ night_date: customDateInput, label: 'Game Night' })
+      .insert({
+        night_date: customDateInput,
+        session_date: customDateInput,
+        label: 'Game Night',
+      })
       .select('*')
       .single();
 
@@ -343,39 +347,42 @@ export default function HomePage() {
     }
   }
 
-  async function handleLogPodium(e) {
-    e.preventDefault();
+  async function savePodiumEntry({ addAnotherAfter = false } = {}) {
     if (!supabase) {
       setScoreMessage('Supabase is not configured.');
-      return;
+      return false;
     }
     if (!selectedNightId) {
       setScoreMessage('Select a game night date first.');
-      return;
+      return false;
     }
     if (!scoredGameName.trim()) {
       setScoreMessage('Enter or pick the game played.');
-      return;
+      gameInputRef.current?.focus();
+      return false;
     }
 
     const picks = [firstPlaceId, secondPlaceId, thirdPlaceId].filter(Boolean);
     if (picks.length === 0) {
       setScoreMessage('Select at least a 1st place finisher.');
-      return;
+      return false;
     }
     if (new Set(picks).size !== picks.length) {
       setScoreMessage('Each podium spot must be a different player.');
-      return;
+      return false;
     }
 
     setIsSavingScores(true);
     setScoreMessage('');
 
     try {
+      const currentTable = tableLabel.trim() || null;
+      const currentGame = scoredGameName.trim();
+
       const { error } = await supabase.from('match_results').insert({
         night_id: selectedNightId,
-        table_label: tableLabel.trim() || null,
-        game_name: scoredGameName.trim(),
+        table_label: currentTable,
+        game_name: currentGame,
         first_player_id: firstPlaceId || null,
         second_player_id: secondPlaceId || null,
         third_player_id: thirdPlaceId || null,
@@ -383,24 +390,41 @@ export default function HomePage() {
 
       if (error) {
         setScoreMessage(error.message);
-        return;
+        return false;
       }
 
-      const nightCount =
+      const nextCount =
         results.filter((r) => r.night_id === selectedNightId).length + 1;
 
-      setScoreMessage(
-        `Saved ${tableLabel.trim() ? `${tableLabel.trim()} · ` : ''}${scoredGameName.trim()}.`
-      );
       setScoredGameName('');
       setFirstPlaceId('');
       setSecondPlaceId('');
       setThirdPlaceId('');
-      setTableLabel(`Table ${nightCount + 1}`);
+      setTableLabel(`Table ${nextCount + 1}`);
       await ensureUpcomingThursdayAndLoad(selectedNightId, selectedPlayerId);
+
+      setScoreMessage(
+        addAnotherAfter
+          ? `Saved ${currentTable ? `${currentTable} · ` : ''}${currentGame}. Ready for Table ${nextCount + 1} on this date.`
+          : `Saved ${currentTable ? `${currentTable} · ` : ''}${currentGame}.`
+      );
+
+      if (addAnotherAfter) {
+        setTimeout(() => gameInputRef.current?.focus(), 0);
+      }
+      return true;
     } finally {
       setIsSavingScores(false);
     }
+  }
+
+  async function handleLogPodium(e) {
+    e.preventDefault();
+    await savePodiumEntry({ addAnotherAfter: false });
+  }
+
+  async function handleSaveAndAddAnother() {
+    await savePodiumEntry({ addAnotherAfter: true });
   }
 
   async function handleDeleteResult(resultId) {
@@ -414,7 +438,6 @@ export default function HomePage() {
     }
   }
 
-  // Compute live 7/5/3 standings directly from match_results
   const pointsByPlayer = new Map();
   const winsByPlayer = new Map();
   for (const r of results) {
@@ -499,7 +522,6 @@ export default function HomePage() {
         </div>
       </header>
 
-      {/* Top Nav + Shared Game Night Date Bar */}
       <div className="flex flex-wrap items-center justify-between gap-3 border-b pb-3">
         <nav className="flex gap-2" aria-label="Main views">
           <button
@@ -703,6 +725,7 @@ export default function HomePage() {
                     Game Played
                   </label>
                   <input
+                    ref={gameInputRef}
                     id="scored-game-name"
                     name="scoredGameName"
                     list="synced-games-list"
@@ -791,20 +814,29 @@ export default function HomePage() {
                 </div>
               </div>
 
-              <button
-                type="submit"
-                disabled={isSavingScores}
-                className="rounded-lg bg-black px-4 py-2 text-sm font-medium text-white hover:bg-gray-800 disabled:opacity-50"
-              >
-                {isSavingScores ? 'Saving...' : 'Save Table Scores'}
-              </button>
+              <div className="flex flex-wrap items-center gap-2 pt-1">
+                <button
+                  type="submit"
+                  disabled={isSavingScores}
+                  className="rounded-lg bg-black px-4 py-2 text-sm font-medium text-white hover:bg-gray-800 disabled:opacity-50"
+                >
+                  {isSavingScores ? 'Saving...' : 'Save Table Scores'}
+                </button>
+                <button
+                  type="button"
+                  onClick={handleSaveAndAddAnother}
+                  disabled={isSavingScores}
+                  className="rounded-lg border border-gray-300 bg-white px-4 py-2 text-sm font-medium text-gray-900 hover:bg-gray-50 disabled:opacity-50"
+                >
+                  + Add Another Game on This Date
+                </button>
+              </div>
             </form>
 
             {scoreMessage && (
               <p className="text-sm text-gray-700">{scoreMessage}</p>
             )}
 
-            {/* Logged tables/games for the currently selected date */}
             {selectedNightResults.length > 0 && (
               <div className="space-y-2 border-t pt-4">
                 <h3 className="text-xs font-semibold uppercase tracking-wide text-gray-500">
@@ -871,7 +903,6 @@ export default function HomePage() {
             </div>
           </section>
 
-          {/* Full Season Night-by-Night Log */}
           {results.length > 0 && (
             <section className="space-y-3 rounded-xl border p-5">
               <h2 className="text-lg font-semibold">All Logged Nights</h2>
