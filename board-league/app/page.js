@@ -80,6 +80,7 @@ export default function HomePage() {
   const [thirdPlaceId, setThirdPlaceId] = useState('');
   const [scoreMessage, setScoreMessage] = useState('');
   const [isSavingScores, setIsSavingScores] = useState(false);
+  const [historyFilterPlayerId, setHistoryFilterPlayerId] = useState('all');
   const gameInputRef = useRef(null);
 
   async function ensureUpcomingThursdayAndLoad(preferredNightId, preferredPlayerId) {
@@ -544,6 +545,27 @@ export default function HomePage() {
       (gameCountByPlayer.get(g.player_id) || 0) + 1
     );
   }
+
+  // History entries sorted newest night first, optionally filtered by player podium appearance
+  const filteredResults = results.filter((r) => {
+    if (historyFilterPlayerId === 'all') return true;
+    return (
+      r.first_player_id === historyFilterPlayerId ||
+      r.second_player_id === historyFilterPlayerId ||
+      r.third_player_id === historyFilterPlayerId
+    );
+  });
+
+  const sortedNightsDesc = [...nights].sort((a, b) =>
+    b.night_date.localeCompare(a.night_date)
+  );
+
+  const historyNights = sortedNightsDesc
+    .map((night) => ({
+      night,
+      entries: filteredResults.filter((r) => r.night_id === night.id),
+    }))
+    .filter((group) => group.entries.length > 0);
 
   return (
     <main className="mx-auto max-w-3xl space-y-6 px-4 py-8 sm:px-6">
@@ -1124,70 +1146,134 @@ export default function HomePage() {
             </div>
           </section>
 
-          {results.length > 0 && (
-            <section className="ma-card">
-              <div className="ma-card-inner space-y-3">
-                <h2
-                  className="ma-title text-xl font-bold uppercase tracking-wide text-zinc-900"
-                  style={{ textShadow: 'none' }}
-                >
-                  All Logged Nights
-                </h2>
-                <div className="space-y-3">
-                  {nights
-                    .filter((n) => results.some((r) => r.night_id === n.id))
-                    .map((night) => {
-                      const nightGames = results.filter(
-                        (r) => r.night_id === night.id
-                      );
-                      return (
-                        <div
-                          key={night.id}
-                          className="rounded-xl border-2 border-black bg-white p-3.5"
-                        >
-                          <div className="mb-2 text-sm font-extrabold">
-                            {formatNightDate(night.night_date)}
-                          </div>
-                          <div className="space-y-1.5">
-                            {nightGames.map((res) => {
-                              const p1 = playerMap.get(res.first_player_id)?.name;
-                              const p2 = playerMap.get(res.second_player_id)?.name;
-                              const p3 = playerMap.get(res.third_player_id)?.name;
-                              return (
-                                <div
-                                  key={res.id}
-                                  className="flex flex-wrap items-center justify-between text-xs font-semibold text-zinc-700"
-                                >
-                                  <span>
-                                    <strong className="font-extrabold text-black">
-                                      {res.table_label
-                                        ? `${res.table_label} · `
-                                        : ''}
-                                      {res.game_name}
-                                    </strong>
-                                    {' — '}
-                                    {p1 ? `1st ${p1}` : ''}
-                                    {p2 ? `, 2nd ${p2}` : ''}
-                                    {p3 ? `, 3rd ${p3}` : ''}
-                                  </span>
-                                  <button
-                                    type="button"
-                                    onClick={() => handleDeleteResult(res.id)}
-                                    className="font-bold text-red-600 hover:underline"
-                                  >
-                                    Delete
-                                  </button>
-                                </div>
-                              );
-                            })}
-                          </div>
-                        </div>
-                      );
-                    })}
+          {/* Score History Archive */}
+          <section className="ma-card">
+            <div className="ma-card-inner space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <h2
+                    className="ma-title text-xl font-bold uppercase tracking-wide text-zinc-900"
+                    style={{ textShadow: 'none' }}
+                  >
+                    Score History
+                  </h2>
+                  <p className="text-sm font-semibold text-zinc-700">
+                    {filteredResults.length} logged game
+                    {filteredResults.length === 1 ? '' : 's'} across{' '}
+                    {historyNights.length} night
+                    {historyNights.length === 1 ? '' : 's'}
+                  </p>
+                </div>
+
+                <div className="flex items-center gap-2">
+                  <label
+                    htmlFor="history-player-filter"
+                    className="text-xs font-extrabold uppercase tracking-wide text-zinc-700"
+                  >
+                    Player:
+                  </label>
+                  <select
+                    id="history-player-filter"
+                    name="historyPlayerFilter"
+                    value={historyFilterPlayerId}
+                    onChange={(e) => setHistoryFilterPlayerId(e.target.value)}
+                    className="ma-input px-3 py-1.5 text-xs font-bold"
+                  >
+                    <option value="all">All Players</option>
+                    {players.map((p) => (
+                      <option key={p.id} value={p.id}>
+                        {p.name}
+                      </option>
+                    ))}
+                  </select>
                 </div>
               </div>
-            </section>
-          )}
+
+              {historyNights.length === 0 ? (
+                <p className="rounded-xl border-2 border-dashed border-black/30 bg-white/70 px-4 py-3 text-sm font-semibold text-zinc-700">
+                  No logged match results match this filter yet.
+                </p>
+              ) : (
+                <div className="space-y-3">
+                  {historyNights.map(({ night, entries }) => {
+                    const nightPointsTotal = entries.reduce((sum, item) => {
+                      return (
+                        sum +
+                        (item.first_player_id ? 7 : 0) +
+                        (item.second_player_id ? 5 : 0) +
+                        (item.third_player_id ? 3 : 0)
+                      );
+                    }, 0);
+
+                    return (
+                      <div
+                        key={night.id}
+                        className="space-y-2.5 rounded-xl border-2 border-black bg-white p-3.5"
+                      >
+                        <div className="flex flex-wrap items-center justify-between gap-2 border-b-2 border-black/10 pb-2">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="text-sm font-extrabold text-zinc-950">
+                              {formatNightDate(night.night_date)}
+                            </span>
+                            <span className="rounded-full border border-black bg-zinc-100 px-2.5 py-0.5 text-xs font-bold text-zinc-800">
+                              {entries.length} game
+                              {entries.length === 1 ? '' : 's'} ·{' '}
+                              {nightPointsTotal} pts awarded
+                            </span>
+                          </div>
+
+                          <button
+                            type="button"
+                            onClick={() => handleNightChange(night.id)}
+                            className="rounded-lg border-2 border-black bg-[#faf6ec] px-2.5 py-1 text-xs font-extrabold text-zinc-900 hover:bg-[#facc15]"
+                          >
+                            {night.id === selectedNightId
+                              ? 'Active Date'
+                              : 'Select Date'}
+                          </button>
+                        </div>
+
+                        <div className="space-y-2">
+                          {entries.map((res) => {
+                            const p1 = playerMap.get(res.first_player_id)?.name;
+                            const p2 = playerMap.get(res.second_player_id)?.name;
+                            const p3 = playerMap.get(res.third_player_id)?.name;
+                            return (
+                              <div
+                                key={res.id}
+                                className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-[#faf6ec] px-3 py-2 text-xs font-semibold text-zinc-800"
+                              >
+                                <div className="flex flex-wrap items-center gap-2">
+                                  <span className="font-extrabold text-black">
+                                    {res.table_label
+                                      ? `${res.table_label} · `
+                                      : ''}
+                                    {res.game_name}
+                                  </span>
+                                  <span>
+                                    {p1 ? `1st: ${p1} (7 pts)` : ''}
+                                    {p2 ? ` · 2nd: ${p2} (5 pts)` : ''}
+                                    {p3 ? ` · 3rd: ${p3} (3 pts)` : ''}
+                                  </span>
+                                </div>
+                                <button
+                                  type="button"
+                                  onClick={() => handleDeleteResult(res.id)}
+                                  className="font-bold text-red-600 hover:underline"
+                                >
+                                  Delete
+                                </button>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          </section>
         </>
       )}
     </main>
