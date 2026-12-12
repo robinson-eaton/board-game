@@ -18,6 +18,8 @@ const DEFAULT_PLAYERS = [
   { id: 'local-10', name: 'Matt Miller', sheet_url: '', points: 0 },
 ];
 
+const TABLE_SPLIT_THRESHOLD = 5;
+
 const MASTER_SHEET_COPY_URL =
   'https://docs.google.com/spreadsheets/d/1HRxKr3OnKUOSPnjott4jej0xLo1C3Tlp_VFi1ecHel4/copy';
 
@@ -74,10 +76,13 @@ export default function HomePage() {
   const [showHelp, setShowHelp] = useState(false);
   const [copiedPrompt, setCopiedPrompt] = useState(false);
 
-  const [session, setSession] = useState(null);
+  // Voting, RSVP & multi-table state for the selected night
+  const [sessionsByTable, setSessionsByTable] = useState({ 1: null, 2: null });
   const [votes, setVotes] = useState([]);
   const [rsvps, setRsvps] = useState([]);
   const [isTogglingRsvp, setIsTogglingRsvp] = useState(false);
+  const [forceTwoTables, setForceTwoTables] = useState(false);
+  const [activeVoteTable, setActiveVoteTable] = useState(1);
 
   const [results, setResults] = useState([]);
   const [tableLabel, setTableLabel] = useState('Table 1');
@@ -173,6 +178,27 @@ export default function HomePage() {
     }
   }
 
+  async function ensureTableSession(nightId, tableNum, existingSessions) {
+    const match = existingSessions.find(
+      (s) => (s.table_number || 1) === tableNum
+    );
+    if (match) return match;
+
+    const closesAt = new Date(Date.now() + 15 * 60 * 1000).toISOString();
+    const { data: created } = await supabase
+      .from('game_sessions')
+      .insert({
+        night_id: nightId,
+        table_number: tableNum,
+        status: 'open',
+        closes_at: closesAt,
+      })
+      .select('*')
+      .single();
+
+    return created || null;
+  }
+
   async function loadSessionAndRsvpsForNight(nightId) {
     if (!supabase || !nightId) return;
 
@@ -180,38 +206,38 @@ export default function HomePage() {
       .from('night_rsvps')
       .select('*')
       .eq('night_id', nightId);
-    setRsvps(rsvpRows || []);
+    const currentRsvps = rsvpRows || [];
+    setRsvps(currentRsvps);
 
     const { data: sessionRows } = await supabase
       .from('game_sessions')
       .select('*')
       .eq('night_id', nightId)
-      .order('created_at', { ascending: false })
-      .limit(1);
+      .order('created_at', { ascending: false });
 
-    let currentSession = sessionRows && sessionRows[0] ? sessionRows[0] : null;
+    const existingSessions = sessionRows || [];
+    const s1 = await ensureTableSession(nightId, 1, existingSessions);
+    const hasTable2Rsvp = currentRsvps.some(
+      (r) => (r.table_number || 1) === 2
+    );
+    const hasTable2Session = existingSessions.some(
+      (s) => (s.table_number || 1) === 2
+    );
+    const s2 =
+      currentRsvps.length >= TABLE_SPLIT_THRESHOLD ||
+      hasTable2Rsvp ||
+      hasTable2Session
+        ? await ensureTableSession(nightId, 2, existingSessions)
+        : null;
 
-    if (!currentSession) {
-      const closesAt = new Date(Date.now() + 15 * 60 * 1000).toISOString();
-      const { data: createdSession } = await supabase
-        .from('game_sessions')
-        .insert({
-          night_id: nightId,
-          status: 'open',
-          closes_at: closesAt,
-        })
-        .select('*')
-        .single();
-      currentSession = createdSession || null;
-    }
+    setSessionsByTable({ 1: s1, 2: s2 });
 
-    setSession(currentSession);
-
-    if (currentSession) {
+    const sessionIds = [s1?.id, s2?.id].filter(Boolean);
+    if (sessionIds.length > 0) {
       const { data: voteRows } = await supabase
         .from('session_votes')
         .select('*')
-        .eq('session_id', currentSession.id);
+        .in('session_id', sessionIds);
       setVotes(voteRows || []);
     } else {
       setVotes([]);
@@ -250,6 +276,8 @@ export default function HomePage() {
   async function handleNightChange(nextNightId) {
     setSelectedNightId(nextNightId);
     setScoreMessage('');
+    setForceTwoTables(false);
+    setActiveVoteTable(1);
     const nightGamesCount = results.filter((r) => r.night_id === nextNightId).length;
     setTableLabel(`Table ${nightGamesCount + 1}`);
     await loadSessionAndRsvpsForNight(nextNightId);
@@ -297,19 +325,25 @@ export default function HomePage() {
       const existing = rsvps.find((r) => r.player_id === playerId);
       if (existing) {
         await supabase.from('night_rsvps').delete().eq('id', existing.id);
-        if (session?.id) {
+        const sessionIds = [sessionsByTable[1]?.id, sessionsByTable[2]?.id].filter(
+          Boolean
+        );
+        if (sessionIds.length > 0) {
           await supabase
             .from('session_votes')
             .delete()
-            .eq('session_id', session.id)
+            .in('session_id', sessionIds)
             .eq('player_id', playerId);
         }
       } else {
+        // Alternate odd/even index across current RSVPs to give a balanced starting split
+        const suggestedTable = rsvps.length % 2 === 1 ? 2 : 1;
         await supabase.from('night_rsvps').upsert(
           {
             night_id: selectedNightId,
             player_id: playerId,
             status: 'in',
+            table_number: suggestedTable,
           },
           { onConflict: 'night_id,player_id' }
         );
@@ -317,6 +351,47 @@ export default function HomePage() {
       await loadSessionAndRsvpsForNight(selectedNightId);
     } finally {
       setIsTogglingRsvp(false);
+    }
+  }
+
+  async function handleAssignPlayerTable(playerId, nextTableNum) {
+    if (!supabase || !selectedNightId || !playerId) return;
+    if (String(playerId).startsWith('local-')) return;
+
+    setIsTogglingRsvp(true);
+    try {
+      await supabase.from('night_rsvps').upsert(
+        {
+          night_id: selectedNightId,
+          player_id: playerId,
+          status: 'in',
+          table_number: nextTableNum,
+        },
+        { onConflict: 'night_id,player_id' }
+      );
+      await loadSessionAndRsvpsForNight(selectedNightId);
+    } finally {
+      setIsTogglingRsvp(false);
+    }
+  }
+
+  async function handleEnableTwoTables() {
+    setForceTwoTables(true);
+    if (supabase && selectedNightId && !sessionsByTable[2]) {
+      const closesAt = new Date(Date.now() + 15 * 60 * 1000).toISOString();
+      const { data: created } = await supabase
+        .from('game_sessions')
+        .insert({
+          night_id: selectedNightId,
+          table_number: 2,
+          status: 'open',
+          closes_at: closesAt,
+        })
+        .select('*')
+        .single();
+      if (created) {
+        setSessionsByTable((prev) => ({ ...prev, 2: created }));
+      }
     }
   }
 
@@ -542,6 +617,9 @@ export default function HomePage() {
     (r) => r.night_id === selectedNightId
   );
 
+  const rsvpTableByPlayer = new Map(
+    rsvps.map((r) => [r.player_id, r.table_number || 1])
+  );
   const optedInPlayerIds = new Set(rsvps.map((r) => r.player_id));
   const optedInPlayers = players.filter((p) => optedInPlayerIds.has(p.id));
   const notOptedInPlayers = players.filter((p) => !optedInPlayerIds.has(p.id));
@@ -552,8 +630,43 @@ export default function HomePage() {
   const activePlayerIsOptedIn = activePlayer
     ? optedInPlayerIds.has(activePlayer.id)
     : false;
+  const activePlayerTable = activePlayer
+    ? rsvpTableByPlayer.get(activePlayer.id) || 1
+    : 1;
+
+  // Automatically split into 2 tables once 5+ opted in (or if toggled manually)
+  const isTwoTableMode =
+    optedInPlayers.length >= TABLE_SPLIT_THRESHOLD || forceTwoTables;
+
+  const table1PlayerIds = new Set(
+    optedInPlayers
+      .filter((p) => (rsvpTableByPlayer.get(p.id) || 1) === 1)
+      .map((p) => p.id)
+  );
+  const table2PlayerIds = new Set(
+    optedInPlayers
+      .filter((p) => (rsvpTableByPlayer.get(p.id) || 1) === 2)
+      .map((p) => p.id)
+  );
 
   const eligibleGames = games.filter((g) => optedInPlayerIds.has(g.player_id));
+  const table1Games = games.filter((g) => table1PlayerIds.has(g.player_id));
+  const table2Games = games.filter((g) => table2PlayerIds.has(g.player_id));
+
+  const currentVoteTable = isTwoTableMode ? activeVoteTable : 1;
+  const currentVoteGames = isTwoTableMode
+    ? currentVoteTable === 2
+      ? table2Games
+      : table1Games
+    : eligibleGames;
+  const currentVoteSession = isTwoTableMode
+    ? sessionsByTable[currentVoteTable] || sessionsByTable[1]
+    : sessionsByTable[1];
+  const currentVotePlayerIds = isTwoTableMode
+    ? currentVoteTable === 2
+      ? table2PlayerIds
+      : table1PlayerIds
+    : optedInPlayerIds;
 
   const gameCountByPlayer = new Map();
   for (const g of games) {
@@ -654,7 +767,6 @@ export default function HomePage() {
           </div>
 
           <div className="grid gap-3 sm:grid-cols-2">
-            {/* Option A: Manual Shelf Setup */}
             <div className="space-y-2 rounded-xl border-2 border-black bg-white p-3.5">
               <h3 className="text-xs font-extrabold uppercase tracking-wide text-zinc-950">
                 Option 1: Manual Spreadsheet Setup
@@ -695,7 +807,6 @@ export default function HomePage() {
               </ol>
             </div>
 
-            {/* Option B: Photo + LLM Tip */}
             <div className="space-y-2 rounded-xl border-2 border-black bg-white p-3.5">
               <div className="flex items-center justify-between gap-2">
                 <h3 className="text-xs font-extrabold uppercase tracking-wide text-zinc-950">
@@ -728,11 +839,13 @@ export default function HomePage() {
           </div>
 
           <div className="rounded-xl border-2 border-black/20 bg-white/70 px-3.5 py-2.5 text-xs font-semibold text-zinc-800">
-            <strong className="font-extrabold text-black">Weekly Flow:</strong>{' '}
-            1. Sync your shelf once &rarr; 2. Opt in for Thursday so your games
-            join the slate &rarr; 3. Cast a secret ballot before 7:00 PM &rarr;
-            4. Log 1st (7 pts), 2nd (5 pts), and 3rd (3 pts) per table on the{' '}
-            <strong>Scores</strong> tab.
+            <strong className="font-extrabold text-black">
+              Tables &amp; Scoring:
+            </strong>{' '}
+            When <strong>5+ players</strong> opt in, the night automatically
+            splits into <strong>Table 1</strong> and <strong>Table 2</strong> so
+            each table votes on its own shelf pool. Log 1st (7 pts), 2nd (5
+            pts), and 3rd (3 pts) per table on the <strong>Scores</strong> tab.
           </div>
         </section>
       )}
@@ -894,15 +1007,22 @@ export default function HomePage() {
             <div className="ma-card-inner space-y-4">
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div>
-                  <h2
-                    className="ma-title text-xl font-bold uppercase tracking-wide text-zinc-900"
-                    style={{ textShadow: 'none' }}
-                  >
-                    2. Opt In for{' '}
-                    {activeNight
-                      ? formatNightDate(activeNight.night_date)
-                      : 'Thursday'}
-                  </h2>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <h2
+                      className="ma-title text-xl font-bold uppercase tracking-wide text-zinc-900"
+                      style={{ textShadow: 'none' }}
+                    >
+                      2. Opt In for{' '}
+                      {activeNight
+                        ? formatNightDate(activeNight.night_date)
+                        : 'Thursday'}
+                    </h2>
+                    <span className="rounded-full border-2 border-black bg-white px-2.5 py-0.5 text-xs font-extrabold text-black">
+                      {isTwoTableMode
+                        ? `2 Tables (${table1PlayerIds.size} vs ${table2PlayerIds.size})`
+                        : `1 Table (${TABLE_SPLIT_THRESHOLD}+ In splits into 2)`}
+                    </span>
+                  </div>
                   <p className="text-sm font-semibold text-zinc-700">
                     {optedInPlayers.length} In · {eligibleGames.length} game
                     {eligibleGames.length === 1 ? '' : 's'} on the slate ·{' '}
@@ -911,22 +1031,34 @@ export default function HomePage() {
                   </p>
                 </div>
 
-                {activePlayer && (
-                  <button
-                    type="button"
-                    onClick={() => handleToggleRsvp(activePlayer.id)}
-                    disabled={isTogglingRsvp}
-                    className={`ma-pill rounded-xl px-4 py-2 text-sm font-extrabold disabled:opacity-50 ${
-                      activePlayerIsOptedIn
-                        ? 'bg-[#15803d] text-white hover:bg-green-700'
-                        : 'bg-[#facc15] text-black hover:bg-yellow-300'
-                    }`}
-                  >
-                    {activePlayerIsOptedIn
-                      ? `✓ ${activePlayer.name} is In (Opt Out)`
-                      : `Opt In as ${activePlayer.name}`}
-                  </button>
-                )}
+                <div className="flex flex-wrap items-center gap-2">
+                  {!isTwoTableMode && optedInPlayers.length >= 2 && (
+                    <button
+                      type="button"
+                      onClick={handleEnableTwoTables}
+                      className="ma-pill rounded-xl bg-white px-3 py-2 text-xs font-extrabold text-zinc-900 hover:bg-amber-50"
+                    >
+                      Split 2 Tables
+                    </button>
+                  )}
+
+                  {activePlayer && (
+                    <button
+                      type="button"
+                      onClick={() => handleToggleRsvp(activePlayer.id)}
+                      disabled={isTogglingRsvp}
+                      className={`ma-pill rounded-xl px-4 py-2 text-sm font-extrabold disabled:opacity-50 ${
+                        activePlayerIsOptedIn
+                          ? 'bg-[#15803d] text-white hover:bg-green-700'
+                          : 'bg-[#facc15] text-black hover:bg-yellow-300'
+                      }`}
+                    >
+                      {activePlayerIsOptedIn
+                        ? `✓ ${activePlayer.name} is In (Opt Out)`
+                        : `Opt In as ${activePlayer.name}`}
+                    </button>
+                  )}
+                </div>
               </div>
 
               {optedInPlayers.length === 0 ? (
@@ -939,38 +1071,62 @@ export default function HomePage() {
                   {optedInPlayers.map((player) => {
                     const hasVoted = votedPlayerIds.has(player.id);
                     const shelfCount = gameCountByPlayer.get(player.id) || 0;
+                    const assignedTable = rsvpTableByPlayer.get(player.id) || 1;
                     return (
                       <div
                         key={player.id}
-                        className="flex items-center justify-between rounded-xl border-2 border-black bg-white px-3.5 py-2.5 text-sm shadow-[0_2px_0_#111]"
+                        className="flex items-center justify-between gap-2 rounded-xl border-2 border-black bg-white px-3.5 py-2.5 text-sm shadow-[0_2px_0_#111]"
                       >
-                        <div className="flex items-center gap-2">
-                          <span className="font-extrabold text-zinc-900">
+                        <div className="flex min-w-0 items-center gap-2">
+                          <span className="truncate font-extrabold text-zinc-900">
                             {player.name}
                           </span>
-                          <span className="text-xs font-semibold text-zinc-500">
-                            ({shelfCount} game{shelfCount === 1 ? '' : 's'})
+                          <span className="shrink-0 text-xs font-semibold text-zinc-500">
+                            ({shelfCount}g)
                           </span>
                           <button
                             type="button"
                             onClick={() => handleToggleRsvp(player.id)}
                             disabled={isTogglingRsvp}
-                            className="text-xs font-bold text-zinc-400 hover:text-red-600"
+                            className="shrink-0 text-xs font-bold text-zinc-400 hover:text-red-600"
                             title={`Opt ${player.name} out`}
                           >
                             &times;
                           </button>
                         </div>
 
-                        {hasVoted ? (
-                          <span className="rounded-full border border-black bg-[#86efac] px-2.5 py-0.5 text-xs font-extrabold text-black">
-                            Vote Locked ✓
-                          </span>
-                        ) : (
-                          <span className="rounded-full border border-black bg-[#fde047] px-2.5 py-0.5 text-xs font-extrabold text-black">
-                            In · Needs Vote
-                          </span>
-                        )}
+                        <div className="flex shrink-0 items-center gap-1.5">
+                          {isTwoTableMode && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                handleAssignPlayerTable(
+                                  player.id,
+                                  assignedTable === 1 ? 2 : 1
+                                )
+                              }
+                              disabled={isTogglingRsvp}
+                              className={`rounded-md border border-black px-2 py-0.5 text-[11px] font-extrabold ${
+                                assignedTable === 2
+                                  ? 'bg-[#e0f2fe] text-sky-950'
+                                  : 'bg-[#faf6ec] text-zinc-900'
+                              }`}
+                              title="Click to switch between Table 1 and Table 2"
+                            >
+                              T{assignedTable}
+                            </button>
+                          )}
+
+                          {hasVoted ? (
+                            <span className="rounded-full border border-black bg-[#86efac] px-2.5 py-0.5 text-xs font-extrabold text-black">
+                              Vote Locked ✓
+                            </span>
+                          ) : (
+                            <span className="rounded-full border border-black bg-[#fde047] px-2.5 py-0.5 text-xs font-extrabold text-black">
+                              In · Needs Vote
+                            </span>
+                          )}
+                        </div>
                       </div>
                     );
                   })}
@@ -1002,14 +1158,24 @@ export default function HomePage() {
 
           <BlindGameVoter
             players={players}
-            games={eligibleGames}
-            session={session}
+            games={currentVoteGames}
+            session={currentVoteSession}
             votes={votes}
             selectedPlayerId={selectedPlayerId}
             isOptedIn={activePlayerIsOptedIn}
             onOptIn={() =>
               activePlayer && handleToggleRsvp(activePlayer.id)
             }
+            isTwoTableMode={isTwoTableMode}
+            activeTable={currentVoteTable}
+            onSelectTable={(tNum) => {
+              setActiveVoteTable(tNum);
+              setTableLabel(`Table ${tNum}`);
+            }}
+            playerTableNumber={activePlayerTable}
+            tablePlayerIds={currentVotePlayerIds}
+            table1GameCount={table1Games.length}
+            table2GameCount={table2Games.length}
             nightId={selectedNightId}
             nightLabel={activeNight ? formatNightDate(activeNight.night_date) : ''}
             userId={user?.id || null}
@@ -1277,7 +1443,6 @@ export default function HomePage() {
             </div>
           </section>
 
-          {/* Score History Archive */}
           <section className="ma-card">
             <div className="ma-card-inner space-y-4">
               <div className="flex flex-wrap items-center justify-between gap-3">
