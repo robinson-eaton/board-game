@@ -86,11 +86,9 @@ function findMatchingPlayerForAuthUser(playerList, authUser) {
     return null;
   }
 
-  // 1. Direct link via auth_user_id
   const byAuthId = playerList.find((p) => p.auth_user_id === authUser.id);
   if (byAuthId) return byAuthId;
 
-  // 2. Match against Google full_name or email prefix (e.g. robinson.eaton@ -> Robinson)
   const fullName = (
     authUser.user_metadata?.full_name ||
     authUser.user_metadata?.name ||
@@ -100,13 +98,11 @@ function findMatchingPlayerForAuthUser(playerList, authUser) {
     .trim();
   const emailPrefix = (authUser.email || '').split('@')[0].toLowerCase();
 
-  // Exact full-name match first
   const exactNameMatch = playerList.find(
     (p) => p.name && p.name.toLowerCase().trim() === fullName
   );
   if (exactNameMatch) return exactNameMatch;
 
-  // First-name / email-token match (e.g. "Robinson" in "robinson.eaton" or "Robinson Eaton")
   const emailTokens = emailPrefix.split(/[._-]+/).filter(Boolean);
   const nameTokens = fullName.split(/\s+/).filter(Boolean);
 
@@ -1034,55 +1030,70 @@ export default function HomePage() {
               rel="noopener noreferrer"
               className="ma-pill inline-flex items-center gap-1.5 rounded-xl bg-[#15803d] px-3.5 py-1.5 text-xs font-extrabold text-white hover:bg-green-700"
             >
-              Add your games. Make a copy, edit and upload &#8599;
+              Make a Copy of the Master Sheet &#8599;
             </a>
+          </div>
+
+          {/* Shared First Step for Both Options */}
+          <div className="space-y-2 rounded-xl border-2 border-black bg-[#fef08a] p-3.5">
+            <h3 className="text-xs font-extrabold uppercase tracking-wide text-zinc-950">
+              First (Required for Both Options): Copy &amp; Share Your Sheet
+            </h3>
+            <ol className="list-decimal space-y-1 pl-4 text-xs font-semibold text-zinc-900">
+              <li>
+                Click{' '}
+                <a
+                  href={MASTER_SHEET_COPY_URL}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="font-extrabold text-[#15803d] underline"
+                >
+                  Make a Copy of the Master Sheet
+                </a>{' '}
+                to save your own copy to Google Drive.
+              </li>
+              <li>
+                In your new sheet, click{' '}
+                <strong className="font-extrabold text-black">
+                  Share &rarr; General access &rarr; Anyone with the link
+                </strong>{' '}
+                and set the role to{' '}
+                <strong className="font-extrabold text-black">Viewer</strong>.
+              </li>
+              <li>
+                Fill in your games using{' '}
+                <strong className="font-extrabold text-black">Option 1</strong>{' '}
+                or{' '}
+                <strong className="font-extrabold text-black">Option 2</strong>{' '}
+                below, then paste your sheet URL into Step 1 and hit{' '}
+                <strong className="font-extrabold text-black">
+                  Save &amp; Sync
+                </strong>
+                .
+              </li>
+            </ol>
           </div>
 
           <div className="grid gap-3 sm:grid-cols-2">
             <div className="space-y-2 rounded-xl border-2 border-black bg-white p-3.5">
               <h3 className="text-xs font-extrabold uppercase tracking-wide text-zinc-950">
-                Option 1: Manual Spreadsheet Setup
+                Option 1: Fill In Manually
               </h3>
-              <ol className="list-decimal space-y-1.5 pl-4 text-xs font-semibold text-zinc-800">
-                <li>
-                  Click{' '}
-                  <a
-                    href={MASTER_SHEET_COPY_URL}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="font-extrabold text-[#15803d] underline"
-                  >
-                    Make a copy
-                  </a>{' '}
-                  above and add your games to the{' '}
-                  <code className="rounded bg-black/10 px-1 py-0.5 font-mono text-[11px]">
-                    Shelf
-                  </code>{' '}
-                  tab.
-                </li>
-                <li>
-                  In Google Sheets, click{' '}
-                  <strong className="font-extrabold text-black">
-                    Share &rarr; General access &rarr; Anyone with the link
-                  </strong>{' '}
-                  (set role to{' '}
-                  <strong className="font-extrabold text-black">Viewer</strong>
-                  ).
-                </li>
-                <li>
-                  Paste your sheet URL into Step 1 and hit{' '}
-                  <strong className="font-extrabold text-black">
-                    Save &amp; Sync
-                  </strong>
-                  .
-                </li>
-              </ol>
+              <p className="text-xs font-semibold leading-relaxed text-zinc-800">
+                Open the{' '}
+                <code className="rounded bg-black/10 px-1 py-0.5 font-mono text-[11px]">
+                  Shelf
+                </code>{' '}
+                tab in your copied spreadsheet and type in each game&apos;s
+                official title, minimum players, maximum players, and typical
+                playtime in minutes.
+              </p>
             </div>
 
             <div className="space-y-2 rounded-xl border-2 border-black bg-white p-3.5">
               <div className="flex items-center justify-between gap-2">
                 <h3 className="text-xs font-extrabold uppercase tracking-wide text-zinc-950">
-                  Option 2: Fast Photo Import (AI Tip)
+                  Option 2: Import with Gemini + Photos
                 </h3>
                 <button
                   type="button"
@@ -1093,20 +1104,12 @@ export default function HomePage() {
                 </button>
               </div>
               <p className="text-xs font-semibold text-zinc-800">
-                Snap photos of your game shelves, open Gemini or ChatGPT, paste
-                your copied Google Sheet link, and paste this prompt:
+                Open Gemini, attach photos of your board game shelves, paste
+                your copied Google Sheets URL, and paste this prompt:
               </p>
               <blockquote className="rounded-lg border border-black/20 bg-[#faf6ec] p-2.5 text-[11px] font-medium leading-relaxed text-zinc-900">
                 &ldquo;{AI_SHELF_PROMPT}&rdquo;
               </blockquote>
-              <p className="text-[11px] font-semibold text-zinc-700">
-                Before syncing here, make sure your sheet is set to{' '}
-                <strong className="font-extrabold text-black">
-                  Share &rarr; General access &rarr; Anyone with the link
-                  (Viewer)
-                </strong>
-                .
-              </p>
             </div>
           </div>
 
@@ -1459,7 +1462,7 @@ export default function HomePage() {
                 )}
               </div>
 
-              {/* Not opted in yet — clicking any pill opens the "Add [person] to [date] game?" dialog */}
+              {/* Not opted in yet */}
               {notOptedInPlayers.length > 0 && !isNightLocked && (
                 <div className="space-y-2 border-t-2 border-black/15 pt-3">
                   <p className="text-xs font-bold uppercase tracking-wide text-zinc-600">
