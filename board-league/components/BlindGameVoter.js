@@ -1,305 +1,337 @@
 'use client';
 
 import { useEffect, useMemo, useState } from 'react';
-import { createClient } from '@supabase/supabase-js';
-import { BlindGameVoter } from '../components/BlindGameVoter';
+import { revealSessionVotes, startNewVotingRound } from '../app/actions/voting';
 
-const supabase = createClient(
-  process.env.NEXT_PUBLIC_SUPABASE_URL,
-  process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY
-);
-
-const DEFAULT_ROSTER = [
-  'Robinson',
-  'Chris',
-  'Jeff Waters',
-  'Jeff G',
-  'Roddy',
-  'Dylan',
-  'Eric',
-  'Boston Luke',
-  'Dan',
-  'Helmet',
-  'Matt Miller',
-];
-
-export default function BoardLeaguePage() {
-  const [userId, setUserId] = useState(null);
-  const [userEmail, setUserEmail] = useState(null);
-  const [players, setPlayers] = useState([]);
-  const [activePlayerId, setActivePlayerId] = useState(null);
-  const [session, setSession] = useState(null);
-  const [games, setGames] = useState([]);
-  const [sheetInput, setSheetInput] = useState('');
-  const [syncing, setSyncing] = useState(false);
-  const [statusNote, setStatusNote] = useState(null);
+export function BlindGameVoter({
+  supabase,
+  initialSession,
+  currentUserId,
+  activePlayerId,
+  playerNameById,
+  games,
+}) {
+  const [session, setSession] = useState(initialSession);
+  const [votes, setVotes] = useState([]);
+  const [selectedGameId, setSelectedGameId] = useState('');
+  const [submitting, setSubmitting] = useState(false);
+  const [revealing, setRevealing] = useState(false);
+  const [secondsLeft, setSecondsLeft] = useState(null);
+  const [errorMsg, setErrorMsg] = useState(null);
 
   useEffect(() => {
-    supabase.auth.getUser().then(({ data }) => {
-      setUserId(data.user?.id ?? null);
-      setUserEmail(data.user?.email ?? null);
-    });
+    setSession(initialSession);
+  }, [initialSession]);
 
-    const { data: authListener } = supabase.auth.onAuthStateChange(
-      (_event, authSession) => {
-        setUserId(authSession?.user?.id ?? null);
-        setUserEmail(authSession?.user?.email ?? null);
-      }
-    );
+  const loadVotes = async (sessionId) => {
+    const { data } = await supabase
+      .from('session_votes')
+      .select('*')
+      .eq('session_id', sessionId);
 
-    loadInitialData();
+    if (data) {
+      setVotes(data);
+    }
+  };
+
+  useEffect(() => {
+    if (!session?.id) return;
+    loadVotes(session.id);
+
+    const channel = supabase
+      .channel(`session-${session.id}`)
+      .on(
+        'postgres_changes',
+        {
+          event: '*',
+          schema: 'public',
+          table: 'session_votes',
+          filter: `session_id=eq.${session.id}`,
+        },
+        () => loadVotes(session.id)
+      )
+      .on(
+        'postgres_changes',
+        {
+          event: 'UPDATE',
+          schema: 'public',
+          table: 'game_sessions',
+          filter: `id=eq.${session.id}`,
+        },
+        (payload) => {
+          setSession(payload.new);
+          loadVotes(session.id);
+        }
+      )
+      .subscribe();
 
     return () => {
-      authListener.subscription.unsubscribe();
+      supabase.removeChannel(channel);
     };
-  }, []);
-
-  const loadInitialData = async () => {
-    const { data: sessionRows } = await supabase
-      .from('game_sessions')
-      .select('*')
-      .order('created_at', { ascending: false })
-      .limit(1);
-
-    if (sessionRows && sessionRows.length > 0) {
-      setSession(sessionRows[0]);
-    }
-
-    const { data: playerRows } = await supabase
-      .from('players')
-      .select('*')
-      .order('name', { ascending: true });
-
-    if (playerRows && playerRows.length > 0) {
-      setPlayers(playerRows);
-    } else {
-      setPlayers(
-        DEFAULT_ROSTER.map((name, idx) => ({
-          id: `local-${idx}`,
-          name,
-          sheet_url: null,
-          auth_user_id: null,
-          points: 0,
-        }))
-      );
-    }
-
-    const { data: gameRows } = await supabase
-      .from('games')
-      .select('*')
-      .order('name', { ascending: true });
-
-    if (gameRows) {
-      setGames(
-        gameRows.map((g) => ({
-          id: String(g.id),
-          name: g.name,
-          minPlayers: g.min_players,
-          maxPlayers: g.max_players,
-          ownerName: g.owner_name,
-        }))
-      );
-    }
-  };
+  }, [session?.id]);
 
   useEffect(() => {
-    if (!userId || players.length === 0) return;
-    const claimed = players.find((p) => p.auth_user_id === userId);
-    if (claimed) {
-      setActivePlayerId(claimed.id);
-      setSheetInput(claimed.sheet_url ?? '');
+    if (!session?.closes_at || session?.status === 'revealed') {
+      setSecondsLeft(null);
+      return;
     }
-  }, [userId, players]);
 
-  const playerNameById = useMemo(() => {
+    const updateTimer = () => {
+      const diff = Math.max(
+        0,
+        Math.floor((new Date(session.closes_at).getTime() - Date.now()) / 1000)
+      );
+      setSecondsLeft(diff);
+    };
+
+    updateTimer();
+    const timer = setInterval(updateTimer, 1000);
+    return () => clearInterval(timer);
+  }, [session?.closes_at, session?.status]);
+
+  const myVote = useMemo(
+    () => votes.find((v) => v.player_id === activePlayerId) ?? null,
+    [votes, activePlayerId]
+  );
+
+  useEffect(() => {
+    if (myVote?.game_id) {
+      setSelectedGameId(String(myVote.game_id));
+    }
+  }, [myVote]);
+
+  const gameNameById = useMemo(() => {
     const map = {};
-    for (const p of players) {
-      map[p.id] = p.name;
+    for (const g of games) {
+      map[String(g.id)] = g.name;
     }
     return map;
-  }, [players]);
+  }, [games]);
 
-  const handleSignIn = async () => {
-    await supabase.auth.signInWithOAuth({
-      provider: 'google',
-      options: {
-        redirectTo: `${window.location.origin}/`,
-      },
-    });
-  };
-
-  const handleSignOut = async () => {
-    await supabase.auth.signOut();
-    setActivePlayerId(null);
-  };
-
-  const handleClaimPlayer = async (playerId) => {
-    setActivePlayerId(playerId);
-    const chosen = players.find((p) => p.id === playerId);
-    setSheetInput(chosen?.sheet_url ?? '');
-
-    if (userId && !playerId.startsWith('local-')) {
-      await supabase
-        .from('players')
-        .update({ auth_user_id: userId })
-        .eq('id', playerId);
-      await loadInitialData();
+  const tally = useMemo(() => {
+    const counts = {};
+    for (const v of votes) {
+      if (!v.game_id) continue;
+      const key = String(v.game_id);
+      if (!counts[key]) {
+        counts[key] = {
+          gameId: key,
+          name: gameNameById[key] || `Game #${key}`,
+          voters: [],
+        };
+      }
+      counts[key].voters.push(playerNameById[v.player_id] || 'Unknown');
     }
-  };
+    return Object.values(counts).sort(
+      (a, b) => b.voters.length - a.voters.length
+    );
+  }, [votes, gameNameById, playerNameById]);
 
-  const handleSaveAndSyncSheet = async () => {
-    if (!activePlayerId) return;
-    setSyncing(true);
-    setStatusNote(null);
+  const handleCastVote = async () => {
+    if (!activePlayerId || !selectedGameId || !session?.id) return;
+    setSubmitting(true);
+    setErrorMsg(null);
 
     try {
-      if (!activePlayerId.startsWith('local-')) {
-        await supabase
-          .from('players')
-          .update({ sheet_url: sheetInput.trim() })
-          .eq('id', activePlayerId);
-      }
+      const { error } = await supabase.from('session_votes').upsert(
+        {
+          session_id: session.id,
+          player_id: activePlayerId,
+          game_id: selectedGameId,
+          user_id: currentUserId,
+        },
+        { onConflict: 'session_id,player_id' }
+      );
 
-      const res = await fetch('/api/sync-sheets', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          playerId: activePlayerId,
-          sheetUrl: sheetInput.trim(),
-        }),
-      });
-
-      if (res.ok) {
-        setStatusNote('Sheet saved and synced.');
-        await loadInitialData();
+      if (error) {
+        setErrorMsg(error.message);
       } else {
-        setStatusNote('Saved link. Refresh to check synced games.');
+        await loadVotes(session.id);
       }
-    } catch {
-      setStatusNote('Could not reach sync endpoint.');
+    } catch (err) {
+      setErrorMsg(err?.message || 'Failed to submit vote.');
     } finally {
-      setSyncing(false);
+      setSubmitting(false);
     }
   };
 
-  const activePlayer = players.find((p) => p.id === activePlayerId) ?? null;
+  const handleReveal = async () => {
+    if (!session?.id) return;
+    setRevealing(true);
+    setErrorMsg(null);
+
+    try {
+      const res = await revealSessionVotes(session.id);
+      if (res?.error) {
+        setErrorMsg(res.error);
+      } else if (res?.session) {
+        setSession(res.session);
+        await loadVotes(session.id);
+      }
+    } catch (err) {
+      setErrorMsg(err?.message || 'Could not reveal votes.');
+    } finally {
+      setRevealing(false);
+    }
+  };
+
+  const handleNextRound = async () => {
+    setRevealing(true);
+    setErrorMsg(null);
+
+    try {
+      const res = await startNewVotingRound();
+      if (res?.error) {
+        setErrorMsg(res.error);
+      } else if (res?.session) {
+        setSession(res.session);
+        setVotes([]);
+        setSelectedGameId('');
+      }
+    } catch (err) {
+      setErrorMsg(err?.message || 'Could not start next round.');
+    } finally {
+      setRevealing(false);
+    }
+  };
+
+  const formatCountdown = (totalSeconds) => {
+    if (totalSeconds === null) return null;
+    const mins = Math.floor(totalSeconds / 60);
+    const secs = totalSeconds % 60;
+    return `${mins}:${String(secs).padStart(2, '0')}`;
+  };
+
+  const isRevealed = session?.status === 'revealed';
 
   return (
-    <main className="mx-auto max-w-3xl space-y-6 p-4 sm:p-6">
-      <header className="flex flex-wrap items-center justify-between gap-3 border-b pb-4">
+    <section className="space-y-4 rounded-xl border p-4">
+      <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
-          <h1 className="text-2xl font-bold tracking-tight">Board</h1>
-          <p className="text-sm text-neutral-500">
-            Weekly slate voting, table splits &amp; 7/5/3 standings
+          <h2 className="text-base font-semibold">2. Blind Game Vote</h2>
+          <p className="text-xs text-neutral-500">
+            {votes.length} {votes.length === 1 ? 'ballot' : 'ballots'} locked in
           </p>
         </div>
 
-        {userId ? (
-          <div className="flex items-center gap-3">
-            <span className="text-xs text-neutral-600">{userEmail}</span>
-            <button
-              type="button"
-              onClick={handleSignOut}
-              className="rounded-lg border px-3 py-1.5 text-xs font-medium"
-            >
-              Sign out
-            </button>
-          </div>
-        ) : (
-          <button
-            type="button"
-            onClick={handleSignIn}
-            className="rounded-lg bg-black px-4 py-2 text-sm font-medium text-white"
-          >
-            Sign in with Google
-          </button>
-        )}
-      </header>
-
-      <section className="space-y-3 rounded-xl border p-4">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <h2 className="text-base font-semibold">1. Claim Your Name &amp; Shelf</h2>
-          {activePlayer && (
-            <span className="rounded-full bg-neutral-100 px-3 py-1 text-xs font-medium">
-              Playing as {activePlayer.name}
+        <div className="flex items-center gap-2">
+          {secondsLeft !== null && !isRevealed && (
+            <span className="rounded-full bg-amber-100 px-3 py-1 font-mono text-xs font-semibold text-amber-900">
+              {secondsLeft > 0
+                ? `Doomsday Clock: ${formatCountdown(secondsLeft)}`
+                : 'Time Expired'}
             </span>
           )}
+          <span
+            className={`rounded-full px-3 py-1 text-xs font-medium ${
+              isRevealed
+                ? 'bg-emerald-100 text-emerald-900'
+                : 'bg-neutral-100 text-neutral-700'
+            }`}
+          >
+            {isRevealed ? 'Revealed' : 'Secret Ballot'}
+          </span>
         </div>
+      </div>
 
-        <div className="flex flex-wrap gap-2">
-          {players.map((p) => (
-            <button
-              key={p.id}
-              type="button"
-              onClick={() => handleClaimPlayer(p.id)}
-              className={`rounded-lg border px-3 py-1.5 text-sm ${
-                activePlayerId === p.id
-                  ? 'border-black bg-black text-white'
-                  : 'border-neutral-300 bg-white text-neutral-800'
-              }`}
+      {!isRevealed && (
+        <div className="space-y-3">
+          {!activePlayerId && (
+            <p className="text-xs text-amber-700">
+              Select your name above before locking in a vote.
+            </p>
+          )}
+
+          <div className="flex flex-col gap-2 sm:flex-row">
+            <select
+              value={selectedGameId}
+              onChange={(e) => setSelectedGameId(e.target.value)}
+              disabled={!activePlayerId}
+              className="flex-1 rounded-lg border bg-white px-3 py-2 text-sm disabled:opacity-50"
             >
-              {p.name}
-            </button>
-          ))}
-        </div>
+              <option value="">Choose a game from the shelf...</option>
+              {games.map((g) => (
+                <option key={g.id} value={g.id}>
+                  {g.name} ({g.minPlayers}–{g.maxPlayers}p · {g.ownerName})
+                </option>
+              ))}
+            </select>
 
-        {activePlayer && (
-          <div className="flex flex-col gap-2 pt-2 sm:flex-row">
-            <input
-              type="url"
-              value={sheetInput}
-              onChange={(e) => setSheetInput(e.target.value)}
-              placeholder="Paste your Google Sheet URL (Shelf tab, Anyone with link can view)"
-              className="flex-1 rounded-lg border px-3 py-2 text-sm"
-            />
             <button
               type="button"
-              onClick={handleSaveAndSyncSheet}
-              disabled={syncing}
-              className="rounded-lg bg-neutral-900 px-4 py-2 text-sm font-medium text-white disabled:opacity-50"
+              onClick={handleCastVote}
+              disabled={!activePlayerId || !selectedGameId || submitting}
+              className="rounded-lg bg-black px-4 py-2 text-sm font-medium text-white disabled:opacity-50"
             >
-              {syncing ? 'Syncing...' : 'Save & Sync'}
+              {submitting
+                ? 'Saving...'
+                : myVote
+                ? 'Update Vote'
+                : 'Lock In Vote'}
             </button>
           </div>
-        )}
 
-        {statusNote && <p className="text-xs text-neutral-600">{statusNote}</p>}
-      </section>
+          {votes.length > 0 && (
+            <div className="flex flex-wrap gap-1.5 pt-1">
+              {votes.map((v) => (
+                <span
+                  key={v.id || v.player_id}
+                  className="rounded-md bg-neutral-100 px-2.5 py-1 text-xs text-neutral-700"
+                >
+                  {playerNameById[v.player_id] || 'Player'} ✓
+                </span>
+              ))}
+            </div>
+          )}
 
-      {session ? (
-        <BlindGameVoter
-          supabase={supabase}
-          initialSession={session}
-          currentUserId={userId}
-          activePlayerId={activePlayerId}
-          playerNameById={playerNameById}
-          games={games}
-        />
-      ) : (
-        <section className="rounded-xl border p-4 text-sm text-neutral-500">
-          Loading active voting session...
-        </section>
+          <div className="pt-2">
+            <button
+              type="button"
+              onClick={handleReveal}
+              disabled={revealing || votes.length === 0}
+              className="rounded-lg border border-neutral-300 px-3 py-1.5 text-xs font-medium text-neutral-800 disabled:opacity-50"
+            >
+              {revealing ? 'Revealing...' : 'Reveal All Votes Now'}
+            </button>
+          </div>
+        </div>
       )}
 
-      <section className="space-y-3 rounded-xl border p-4">
-        <h2 className="text-base font-semibold">Season Standings (7 / 5 / 3)</h2>
-        <div className="divide-y rounded-lg border">
-          {[...players]
-            .sort((a, b) => b.points - a.points || a.name.localeCompare(b.name))
-            .map((p, idx) => (
-              <div
-                key={p.id}
-                className="flex items-center justify-between px-4 py-2 text-sm"
-              >
-                <span>
-                  <strong className="mr-2 text-neutral-400">#{idx + 1}</strong>
-                  {p.name}
-                </span>
-                <span className="font-semibold tabular-nums">{p.points} pts</span>
-              </div>
-            ))}
+      {isRevealed && (
+        <div className="space-y-3">
+          {tally.length === 0 ? (
+            <p className="text-sm text-neutral-500">No votes were cast.</p>
+          ) : (
+            <div className="divide-y rounded-lg border">
+              {tally.map((item) => (
+                <div key={item.gameId} className="space-y-1 px-4 py-3">
+                  <div className="flex items-center justify-between text-sm font-semibold">
+                    <span>{item.name}</span>
+                    <span>
+                      {item.voters.length}{' '}
+                      {item.voters.length === 1 ? 'vote' : 'votes'}
+                    </span>
+                  </div>
+                  <p className="text-xs text-neutral-600">
+                    {item.voters.join(', ')}
+                  </p>
+                </div>
+              ))}
+            </div>
+          )}
+
+          <button
+            type="button"
+            onClick={handleNextRound}
+            disabled={revealing}
+            className="rounded-lg bg-neutral-900 px-4 py-2 text-xs font-medium text-white disabled:opacity-50"
+          >
+            {revealing ? 'Starting...' : 'Start New Voting Round'}
+          </button>
         </div>
-      </section>
-    </main>
+      )}
+
+      {errorMsg && <p className="text-xs text-red-600">{errorMsg}</p>}
+    </section>
   );
 }
