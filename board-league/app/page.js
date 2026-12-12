@@ -47,6 +47,28 @@ function getUpcomingThursdayISO(baseDate = new Date()) {
   return `${yyyy}-${mm}-${dd}`;
 }
 
+function getLockDeadlineMs(isoDate) {
+  if (!isoDate) return null;
+  const [y, m, d] = isoDate.split('-').map(Number);
+  if (!y || !m || !d) return null;
+  return new Date(y, m - 1, d, 17, 0, 0, 0).getTime();
+}
+
+function formatCountdown(msRemaining) {
+  if (msRemaining === null || msRemaining <= 0) return null;
+  const totalSec = Math.floor(msRemaining / 1000);
+  const days = Math.floor(totalSec / 86400);
+  const hours = Math.floor((totalSec % 86400) / 3600);
+  const minutes = Math.floor((totalSec % 3600) / 60);
+  const seconds = totalSec % 60;
+
+  const hh = String(hours).padStart(2, '0');
+  const mm = String(minutes).padStart(2, '0');
+  const ss = String(seconds).padStart(2, '0');
+
+  return days > 0 ? `${days}d ${hh}h ${mm}m ${ss}s` : `${hh}h ${mm}m ${ss}s`;
+}
+
 function formatNightDate(isoDate) {
   if (!isoDate) return '';
   const [y, m, d] = isoDate.split('-').map(Number);
@@ -75,8 +97,8 @@ export default function HomePage() {
   const [showAddDate, setShowAddDate] = useState(false);
   const [showHelp, setShowHelp] = useState(false);
   const [copiedPrompt, setCopiedPrompt] = useState(false);
+  const [nowMs, setNowMs] = useState(null);
 
-  // Voting, RSVP & multi-table state for the selected night
   const [sessionsByTable, setSessionsByTable] = useState({ 1: null, 2: null });
   const [votes, setVotes] = useState([]);
   const [rsvps, setRsvps] = useState([]);
@@ -94,6 +116,12 @@ export default function HomePage() {
   const [isSavingScores, setIsSavingScores] = useState(false);
   const [historyFilterPlayerId, setHistoryFilterPlayerId] = useState('all');
   const gameInputRef = useRef(null);
+
+  useEffect(() => {
+    setNowMs(Date.now());
+    const interval = setInterval(() => setNowMs(Date.now()), 1000);
+    return () => clearInterval(interval);
+  }, []);
 
   async function ensureUpcomingThursdayAndLoad(preferredNightId, preferredPlayerId) {
     if (!supabase) return;
@@ -174,24 +202,23 @@ export default function HomePage() {
     setResults(resultRows || []);
 
     if (activeNightId) {
-      await loadSessionAndRsvpsForNight(activeNightId);
+      await loadSessionAndRsvpsForNight(activeNightId, nightRows);
     }
   }
 
-  async function ensureTableSession(nightId, tableNum, existingSessions) {
+  async function ensureTableSession(nightId, tableNum, existingSessions, closesAtIso) {
     const match = existingSessions.find(
       (s) => (s.table_number || 1) === tableNum
     );
     if (match) return match;
 
-    const closesAt = new Date(Date.now() + 15 * 60 * 1000).toISOString();
     const { data: created } = await supabase
       .from('game_sessions')
       .insert({
         night_id: nightId,
         table_number: tableNum,
         status: 'open',
-        closes_at: closesAt,
+        closes_at: closesAtIso,
       })
       .select('*')
       .single();
@@ -199,8 +226,14 @@ export default function HomePage() {
     return created || null;
   }
 
-  async function loadSessionAndRsvpsForNight(nightId) {
+  async function loadSessionAndRsvpsForNight(nightId, knownNights = nights) {
     if (!supabase || !nightId) return;
+
+    const targetNight = knownNights.find((n) => n.id === nightId);
+    const deadlineMs = getLockDeadlineMs(targetNight?.night_date);
+    const closesAtIso = deadlineMs
+      ? new Date(deadlineMs).toISOString()
+      : new Date(Date.now() + 15 * 60 * 1000).toISOString();
 
     const { data: rsvpRows } = await supabase
       .from('night_rsvps')
@@ -216,7 +249,7 @@ export default function HomePage() {
       .order('created_at', { ascending: false });
 
     const existingSessions = sessionRows || [];
-    const s1 = await ensureTableSession(nightId, 1, existingSessions);
+    const s1 = await ensureTableSession(nightId, 1, existingSessions, closesAtIso);
     const hasTable2Rsvp = currentRsvps.some(
       (r) => (r.table_number || 1) === 2
     );
@@ -227,7 +260,7 @@ export default function HomePage() {
       currentRsvps.length >= TABLE_SPLIT_THRESHOLD ||
       hasTable2Rsvp ||
       hasTable2Session
-        ? await ensureTableSession(nightId, 2, existingSessions)
+        ? await ensureTableSession(nightId, 2, existingSessions, closesAtIso)
         : null;
 
     setSessionsByTable({ 1: s1, 2: s2 });
@@ -336,7 +369,6 @@ export default function HomePage() {
             .eq('player_id', playerId);
         }
       } else {
-        // Alternate odd/even index across current RSVPs to give a balanced starting split
         const suggestedTable = rsvps.length % 2 === 1 ? 2 : 1;
         await supabase.from('night_rsvps').upsert(
           {
@@ -378,14 +410,17 @@ export default function HomePage() {
   async function handleEnableTwoTables() {
     setForceTwoTables(true);
     if (supabase && selectedNightId && !sessionsByTable[2]) {
-      const closesAt = new Date(Date.now() + 15 * 60 * 1000).toISOString();
+      const deadlineMs = getLockDeadlineMs(activeNight?.night_date);
+      const closesAtIso = deadlineMs
+        ? new Date(deadlineMs).toISOString()
+        : new Date(Date.now() + 15 * 60 * 1000).toISOString();
       const { data: created } = await supabase
         .from('game_sessions')
         .insert({
           night_id: selectedNightId,
           table_number: 2,
           status: 'open',
-          closes_at: closesAt,
+          closes_at: closesAtIso,
         })
         .select('*')
         .single();
@@ -613,6 +648,12 @@ export default function HomePage() {
   const upcomingThu = getUpcomingThursdayISO();
   const uniqueGameTitles = [...new Set(games.map((g) => g.name))].sort();
 
+  const lockDeadlineMs = getLockDeadlineMs(activeNight?.night_date);
+  const msUntilLock =
+    nowMs !== null && lockDeadlineMs !== null ? lockDeadlineMs - nowMs : null;
+  const isNightLocked = msUntilLock !== null && msUntilLock <= 0;
+  const countdownText = formatCountdown(msUntilLock);
+
   const selectedNightResults = results.filter(
     (r) => r.night_id === selectedNightId
   );
@@ -634,7 +675,6 @@ export default function HomePage() {
     ? rsvpTableByPlayer.get(activePlayer.id) || 1
     : 1;
 
-  // Automatically split into 2 tables once 5+ opted in (or if toggled manually)
   const isTwoTableMode =
     optedInPlayers.length >= TABLE_SPLIT_THRESHOLD || forceTwoTables;
 
@@ -840,12 +880,13 @@ export default function HomePage() {
 
           <div className="rounded-xl border-2 border-black/20 bg-white/70 px-3.5 py-2.5 text-xs font-semibold text-zinc-800">
             <strong className="font-extrabold text-black">
-              Tables &amp; Scoring:
+              5:00 PM Thursday Lock &amp; Scoring:
             </strong>{' '}
-            When <strong>5+ players</strong> opt in, the night automatically
-            splits into <strong>Table 1</strong> and <strong>Table 2</strong> so
-            each table votes on its own shelf pool. Log 1st (7 pts), 2nd (5
-            pts), and 3rd (3 pts) per table on the <strong>Scores</strong> tab.
+            Player opt-ins and blind ballots lock at{' '}
+            <strong>5:00 PM Thursday</strong>. When <strong>5+ players</strong>{' '}
+            opt in, the night splits into <strong>Table 1</strong> and{' '}
+            <strong>Table 2</strong>. Log 1st (7 pts), 2nd (5 pts), and 3rd (3
+            pts) per table on the <strong>Scores</strong> tab.
           </div>
         </section>
       )}
@@ -907,6 +948,43 @@ export default function HomePage() {
           </button>
         </div>
       </div>
+
+      {activeNight && (
+        <div
+          className={`ma-pill flex flex-wrap items-center justify-between gap-2 rounded-2xl px-4 py-3 ${
+            isNightLocked
+              ? 'bg-zinc-900 text-white'
+              : 'bg-[#faf6ec] text-zinc-950'
+          }`}
+        >
+          <div className="flex items-center gap-2.5">
+            <span
+              className={`inline-block h-2.5 w-2.5 rounded-full border border-black ${
+                isNightLocked ? 'bg-red-500' : 'animate-pulse bg-[#22c55e]'
+              }`}
+            />
+            <span className="text-xs font-extrabold uppercase tracking-wide sm:text-sm">
+              {isNightLocked
+                ? `Roster & Voting Locked (5:00 PM · ${formatNightDate(activeNight.night_date)})`
+                : `Locks at 5:00 PM · ${formatNightDate(activeNight.night_date)}`}
+            </span>
+          </div>
+
+          <div className="font-mono text-sm font-extrabold tracking-tight sm:text-base">
+            {nowMs === null ? (
+              <span className="opacity-60">--h --m --s</span>
+            ) : isNightLocked ? (
+              <span className="rounded-lg border border-white/25 bg-red-600 px-2.5 py-0.5 text-xs font-extrabold uppercase tracking-wider text-white">
+                LOCKED
+              </span>
+            ) : (
+              <span className="rounded-lg border-2 border-black bg-[#facc15] px-3 py-0.5 text-black">
+                {countdownText}
+              </span>
+            )}
+          </div>
+        </div>
+      )}
 
       {showAddDate && (
         <form
@@ -1032,7 +1110,7 @@ export default function HomePage() {
                 </div>
 
                 <div className="flex flex-wrap items-center gap-2">
-                  {!isTwoTableMode && optedInPlayers.length >= 2 && (
+                  {!isTwoTableMode && optedInPlayers.length >= 2 && !isNightLocked && (
                     <button
                       type="button"
                       onClick={handleEnableTwoTables}
@@ -1046,16 +1124,20 @@ export default function HomePage() {
                     <button
                       type="button"
                       onClick={() => handleToggleRsvp(activePlayer.id)}
-                      disabled={isTogglingRsvp}
+                      disabled={isTogglingRsvp || isNightLocked}
                       className={`ma-pill rounded-xl px-4 py-2 text-sm font-extrabold disabled:opacity-50 ${
                         activePlayerIsOptedIn
                           ? 'bg-[#15803d] text-white hover:bg-green-700'
                           : 'bg-[#facc15] text-black hover:bg-yellow-300'
                       }`}
                     >
-                      {activePlayerIsOptedIn
-                        ? `✓ ${activePlayer.name} is In (Opt Out)`
-                        : `Opt In as ${activePlayer.name}`}
+                      {isNightLocked
+                        ? activePlayerIsOptedIn
+                          ? `✓ ${activePlayer.name} Locked In`
+                          : 'Roster Locked (5:00 PM)'
+                        : activePlayerIsOptedIn
+                          ? `✓ ${activePlayer.name} is In (Opt Out)`
+                          : `Opt In as ${activePlayer.name}`}
                     </button>
                   )}
                 </div>
@@ -1063,8 +1145,8 @@ export default function HomePage() {
 
               {optedInPlayers.length === 0 ? (
                 <p className="rounded-xl border-2 border-dashed border-black/40 bg-white/70 px-4 py-3 text-sm font-semibold text-zinc-700">
-                  Nobody has opted in yet. Opt in above to add your shelf to this
-                  Thursday&apos;s ballot.
+                  Nobody has opted in yet. Opt in above before 5:00 PM Thursday
+                  to add your shelf to the ballot.
                 </p>
               ) : (
                 <div className="grid gap-2.5 sm:grid-cols-2">
@@ -1084,15 +1166,17 @@ export default function HomePage() {
                           <span className="shrink-0 text-xs font-semibold text-zinc-500">
                             ({shelfCount}g)
                           </span>
-                          <button
-                            type="button"
-                            onClick={() => handleToggleRsvp(player.id)}
-                            disabled={isTogglingRsvp}
-                            className="shrink-0 text-xs font-bold text-zinc-400 hover:text-red-600"
-                            title={`Opt ${player.name} out`}
-                          >
-                            &times;
-                          </button>
+                          {!isNightLocked && (
+                            <button
+                              type="button"
+                              onClick={() => handleToggleRsvp(player.id)}
+                              disabled={isTogglingRsvp}
+                              className="shrink-0 text-xs font-bold text-zinc-400 hover:text-red-600"
+                              title={`Opt ${player.name} out`}
+                            >
+                              &times;
+                            </button>
+                          )}
                         </div>
 
                         <div className="flex shrink-0 items-center gap-1.5">
@@ -1105,13 +1189,17 @@ export default function HomePage() {
                                   assignedTable === 1 ? 2 : 1
                                 )
                               }
-                              disabled={isTogglingRsvp}
-                              className={`rounded-md border border-black px-2 py-0.5 text-[11px] font-extrabold ${
+                              disabled={isTogglingRsvp || isNightLocked}
+                              className={`rounded-md border border-black px-2 py-0.5 text-[11px] font-extrabold disabled:opacity-70 ${
                                 assignedTable === 2
                                   ? 'bg-[#e0f2fe] text-sky-950'
                                   : 'bg-[#faf6ec] text-zinc-900'
                               }`}
-                              title="Click to switch between Table 1 and Table 2"
+                              title={
+                                isNightLocked
+                                  ? 'Tables locked at 5:00 PM'
+                                  : 'Click to switch between Table 1 and Table 2'
+                              }
                             >
                               T{assignedTable}
                             </button>
@@ -1123,7 +1211,7 @@ export default function HomePage() {
                             </span>
                           ) : (
                             <span className="rounded-full border border-black bg-[#fde047] px-2.5 py-0.5 text-xs font-extrabold text-black">
-                              In · Needs Vote
+                              {isNightLocked ? 'No Ballot' : 'In · Needs Vote'}
                             </span>
                           )}
                         </div>
@@ -1133,7 +1221,7 @@ export default function HomePage() {
                 </div>
               )}
 
-              {notOptedInPlayers.length > 0 && (
+              {notOptedInPlayers.length > 0 && !isNightLocked && (
                 <div className="space-y-2 border-t-2 border-black/15 pt-3">
                   <p className="text-xs font-bold uppercase tracking-wide text-zinc-600">
                     Not opted in yet (click to mark In &amp; add their games):
@@ -1166,6 +1254,8 @@ export default function HomePage() {
             onOptIn={() =>
               activePlayer && handleToggleRsvp(activePlayer.id)
             }
+            isLocked={isNightLocked}
+            countdownText={countdownText}
             isTwoTableMode={isTwoTableMode}
             activeTable={currentVoteTable}
             onSelectTable={(tNum) => {
