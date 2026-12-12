@@ -1,8 +1,7 @@
 'use client';
 
 import { useEffect, useMemo, useState, useTransition } from 'react';
-import { revealSessionVotes, startNewVotingRound } from '@/app/actions/voting';
-
+import { revealSessionVotes, startNewVotingRound } from '../app/actions/voting';
 export function BlindGameVoter({
   supabase,
   initialSession,
