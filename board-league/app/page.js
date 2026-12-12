@@ -276,4 +276,30 @@ export default function BoardLeaguePage() {
           games={games}
         />
       ) : (
-        <section className="rounded-xl border p-4
+        <section className="rounded-xl border p-4 text-sm text-neutral-500">
+          Loading active voting session...
+        </section>
+      )}
+
+      <section className="space-y-3 rounded-xl border p-4">
+        <h2 className="text-base font-semibold">Season Standings (7 / 5 / 3)</h2>
+        <div className="divide-y rounded-lg border">
+          {[...players]
+            .sort((a, b) => b.points - a.points || a.name.localeCompare(b.name))
+            .map((p, idx) => (
+              <div
+                key={p.id}
+                className="flex items-center justify-between px-4 py-2 text-sm"
+              >
+                <span>
+                  <strong className="mr-2 text-neutral-400">#{idx + 1}</strong>
+                  {p.name}
+                </span>
+                <span className="font-semibold tabular-nums">{p.points} pts</span>
+              </div>
+            ))}
+        </div>
+      </section>
+    </main>
+  );
+}
