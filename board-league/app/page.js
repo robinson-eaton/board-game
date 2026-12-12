@@ -81,6 +81,48 @@ function formatNightDate(isoDate) {
   });
 }
 
+function findMatchingPlayerForAuthUser(playerList, authUser) {
+  if (!authUser || !Array.isArray(playerList) || playerList.length === 0) {
+    return null;
+  }
+
+  // 1. Direct link via auth_user_id
+  const byAuthId = playerList.find((p) => p.auth_user_id === authUser.id);
+  if (byAuthId) return byAuthId;
+
+  // 2. Match against Google full_name or email prefix (e.g. robinson.eaton@ -> Robinson)
+  const fullName = (
+    authUser.user_metadata?.full_name ||
+    authUser.user_metadata?.name ||
+    ''
+  )
+    .toLowerCase()
+    .trim();
+  const emailPrefix = (authUser.email || '').split('@')[0].toLowerCase();
+
+  // Exact full-name match first
+  const exactNameMatch = playerList.find(
+    (p) => p.name && p.name.toLowerCase().trim() === fullName
+  );
+  if (exactNameMatch) return exactNameMatch;
+
+  // First-name / email-token match (e.g. "Robinson" in "robinson.eaton" or "Robinson Eaton")
+  const emailTokens = emailPrefix.split(/[._-]+/).filter(Boolean);
+  const nameTokens = fullName.split(/\s+/).filter(Boolean);
+
+  const tokenMatch = playerList.find((p) => {
+    const pLower = (p.name || '').toLowerCase().trim();
+    if (!pLower) return false;
+    return (
+      emailTokens.includes(pLower) ||
+      nameTokens.includes(pLower) ||
+      (pLower.length >= 4 && emailPrefix.includes(pLower))
+    );
+  });
+
+  return tokenMatch || null;
+}
+
 export default function HomePage() {
   const [activeTab, setActiveTab] = useState('choose');
   const [user, setUser] = useState(null);
@@ -107,7 +149,6 @@ export default function HomePage() {
   const [forceTwoTables, setForceTwoTables] = useState(false);
   const [activeVoteTable, setActiveVoteTable] = useState(1);
 
-  // Confirmation modal state: { action: 'add' | 'remove', player: { id, name } }
   const [rsvpConfirmDialog, setRsvpConfirmDialog] = useState(null);
 
   const [results, setResults] = useState([]);
@@ -127,8 +168,15 @@ export default function HomePage() {
     return () => clearInterval(interval);
   }, []);
 
-  async function ensureUpcomingThursdayAndLoad(preferredNightId, preferredPlayerId) {
+  async function ensureUpcomingThursdayAndLoad(
+    preferredNightId,
+    preferredPlayerId,
+    authUserOverride
+  ) {
     if (!supabase) return;
+
+    const currentAuthUser =
+      authUserOverride !== undefined ? authUserOverride : user;
 
     const upcomingThu = getUpcomingThursdayISO();
 
@@ -193,14 +241,21 @@ export default function HomePage() {
       setPlayers(DEFAULT_PLAYERS);
     }
 
+    const authMatchedPlayer = findMatchingPlayerForAuthUser(
+      activePlayers,
+      currentAuthUser
+    );
+
     const chosenPlayerId =
       preferredPlayerId && activePlayers.some((p) => p.id === preferredPlayerId)
         ? preferredPlayerId
         : selectedPlayerId && activePlayers.some((p) => p.id === selectedPlayerId)
           ? selectedPlayerId
-          : activePlayers[0]
-            ? activePlayers[0].id
-            : '';
+          : authMatchedPlayer
+            ? authMatchedPlayer.id
+            : activePlayers[0]
+              ? activePlayers[0].id
+              : '';
 
     if (chosenPlayerId) {
       setSelectedPlayerId(chosenPlayerId);
@@ -304,16 +359,31 @@ export default function HomePage() {
   }
 
   useEffect(() => {
-    ensureUpcomingThursdayAndLoad();
-
     if (!supabase) return;
+
     supabase.auth.getUser().then(({ data }) => {
-      setUser(data?.user || null);
+      const authUser = data?.user || null;
+      setUser(authUser);
+      ensureUpcomingThursdayAndLoad(undefined, undefined, authUser);
     });
 
     const { data: authListener } = supabase.auth.onAuthStateChange(
       (_event, authSession) => {
-        setUser(authSession?.user || null);
+        const authUser = authSession?.user || null;
+        setUser(authUser);
+        if (authUser) {
+          setPlayers((currentPlayers) => {
+            const matched = findMatchingPlayerForAuthUser(
+              currentPlayers,
+              authUser
+            );
+            if (matched) {
+              setSelectedPlayerId(matched.id);
+              setSheetInput(matched.sheet_url || '');
+            }
+            return currentPlayers;
+          });
+        }
       }
     );
 
@@ -384,7 +454,6 @@ export default function HomePage() {
     const existing = rsvps.find((r) => r.player_id === playerId);
     const suggestedTable = rsvps.length % 2 === 1 ? 2 : 1;
 
-    // Optimistic local update so UI moves pills immediately
     if (existing) {
       setRsvps((prev) => prev.filter((r) => r.player_id !== playerId));
       setVotes((prev) => prev.filter((v) => v.player_id !== playerId));
@@ -793,7 +862,6 @@ export default function HomePage() {
       .map((p) => p.id)
   );
 
-  // Aggregated game list pulled from the spreadsheets of all opted-in players
   const eligibleGames = games.filter((g) => optedInPlayerIds.has(g.player_id));
   const table1Games = games.filter((g) => table1PlayerIds.has(g.player_id));
   const table2Games = games.filter((g) => table2PlayerIds.has(g.player_id));
