@@ -17,6 +17,8 @@ export default function BlindGameVoter({
   session = null,
   votes = [],
   selectedPlayerId = '',
+  isOptedIn = false,
+  onOptIn,
   nightId = '',
   nightLabel = '',
   userId = null,
@@ -36,10 +38,15 @@ export default function BlindGameVoter({
   const existingVote = votes.find((v) => v.player_id === selectedPlayerId);
 
   useEffect(() => {
-    if (existingVote?.game_id) {
+    if (
+      existingVote?.game_id &&
+      games.some((g) => g.id === existingVote.game_id)
+    ) {
       setSelectedGameId(existingVote.game_id);
     } else if (games.length > 0 && !games.some((g) => g.id === selectedGameId)) {
       setSelectedGameId(games[0].id);
+    } else if (games.length === 0) {
+      setSelectedGameId('');
     }
   }, [existingVote, games, selectedGameId]);
 
@@ -57,6 +64,10 @@ export default function BlindGameVoter({
       setMessage('Supabase is not configured.');
       return;
     }
+    if (!isOptedIn) {
+      setMessage('Opt in for this Thursday above before locking in a vote.');
+      return;
+    }
     if (!session?.id) {
       setMessage('No active voting round for this date yet.');
       return;
@@ -66,7 +77,7 @@ export default function BlindGameVoter({
       return;
     }
     if (!selectedGameId) {
-      setMessage('Choose a game from the shelf first.');
+      setMessage('Choose a game from an opted-in shelf first.');
       return;
     }
 
@@ -87,18 +98,6 @@ export default function BlindGameVoter({
       if (error) {
         setMessage(error.message);
         return;
-      }
-
-      // Automatically opt the player in for this Thursday when they lock in a vote
-      if (nightId && !String(selectedPlayerId).startsWith('local-')) {
-        await supabase.from('night_rsvps').upsert(
-          {
-            night_id: nightId,
-            player_id: selectedPlayerId,
-            status: 'in',
-          },
-          { onConflict: 'night_id,player_id' }
-        );
       }
 
       setMessage('Vote locked in.');
@@ -150,6 +149,7 @@ export default function BlindGameVoter({
 
   const gameMap = new Map(games.map((g) => [g.id, g]));
   const playerMap = new Map(players.map((p) => [p.id, p]));
+  const activePlayer = playerMap.get(selectedPlayerId);
 
   const tally = new Map();
   for (const v of votes) {
@@ -171,7 +171,7 @@ export default function BlindGameVoter({
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
           <h2 className="text-lg font-semibold">
-            2. Blind Game Vote{nightLabel ? ` — ${nightLabel}` : ''}
+            3. Blind Game Vote{nightLabel ? ` — ${nightLabel}` : ''}
           </h2>
           <p className="text-sm text-gray-600">
             {votes.length} ballot{votes.length === 1 ? '' : 's'} locked in
@@ -207,20 +207,40 @@ export default function BlindGameVoter({
         </div>
       </div>
 
+      {!isOptedIn && activePlayer && (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">
+          <span>
+            Opt in as <strong>{activePlayer.name}</strong> in Step 2 above to
+            add your games to the slate and cast a vote.
+          </span>
+          {onOptIn && (
+            <button
+              type="button"
+              onClick={onOptIn}
+              className="rounded-lg bg-black px-3 py-1.5 text-xs font-medium text-white hover:bg-gray-800"
+            >
+              Opt In Now
+            </button>
+          )}
+        </div>
+      )}
+
       <form onSubmit={handleLockVote} className="flex flex-wrap gap-2">
         <label htmlFor="game-vote-select" className="sr-only">
-          Choose a game from the shelf
+          Choose a game from opted-in shelves
         </label>
         <select
           id="game-vote-select"
           name="gameId"
           value={selectedGameId}
           onChange={(e) => setSelectedGameId(e.target.value)}
-          disabled={games.length === 0 || isSubmitting}
+          disabled={!isOptedIn || games.length === 0 || isSubmitting}
           className="flex-1 rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm disabled:bg-gray-100"
         >
           {games.length === 0 ? (
-            <option value="">Choose a game from the shelf...</option>
+            <option value="">
+              No games available yet (opt in players with synced shelves)...
+            </option>
           ) : (
             games.map((game) => (
               <option key={game.id} value={game.id}>
@@ -233,7 +253,7 @@ export default function BlindGameVoter({
 
         <button
           type="submit"
-          disabled={games.length === 0 || isSubmitting}
+          disabled={!isOptedIn || games.length === 0 || isSubmitting}
           className="rounded-lg bg-black px-4 py-2 text-sm font-medium text-white hover:bg-gray-800 disabled:opacity-50"
         >
           {existingVote ? 'Update Vote' : 'Lock In Vote'}
