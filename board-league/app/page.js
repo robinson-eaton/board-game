@@ -18,6 +18,11 @@ const DEFAULT_PLAYERS = [
   { id: 'local-10', name: 'Matt Miller', sheet_url: '', points: 0 },
 ];
 
+const MASTER_SHEET_COPY_URL =
+  'https://docs.google.com/spreadsheets/d/1HRxKr3OnKUOSPnjott4jej0xLo1C3Tlp_VFi1ecHel4/copy';
+
+const AI_SHELF_PROMPT = `Identify every board game visible in these shelf photos. Read the column headers and formatting from the "Shelf" tab in my linked Google Sheet, and add all identified games with their official title, minimum player count, maximum player count, and typical playtime in minutes. If you cannot edit the Google Sheet directly, output the rows as a clean table I can copy and paste straight into the "Shelf" tab.`;
+
 const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
 const supabaseAnonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
 const supabase =
@@ -66,6 +71,8 @@ export default function HomePage() {
   const [selectedNightId, setSelectedNightId] = useState('');
   const [customDateInput, setCustomDateInput] = useState('');
   const [showAddDate, setShowAddDate] = useState(false);
+  const [showHelp, setShowHelp] = useState(false);
+  const [copiedPrompt, setCopiedPrompt] = useState(false);
 
   const [session, setSession] = useState(null);
   const [votes, setVotes] = useState([]);
@@ -229,6 +236,16 @@ export default function HomePage() {
       authListener?.subscription?.unsubscribe();
     };
   }, []);
+
+  async function handleCopyAiPrompt() {
+    try {
+      await navigator.clipboard.writeText(AI_SHELF_PROMPT);
+      setCopiedPrompt(true);
+      setTimeout(() => setCopiedPrompt(false), 2500);
+    } catch {
+      setCopiedPrompt(false);
+    }
+  }
 
   async function handleNightChange(nextNightId) {
     setSelectedNightId(nextNightId);
@@ -546,7 +563,6 @@ export default function HomePage() {
     );
   }
 
-  // History entries sorted newest night first, optionally filtered by player podium appearance
   const filteredResults = results.filter((r) => {
     if (historyFilterPlayerId === 'all') return true;
     return (
@@ -582,10 +598,22 @@ export default function HomePage() {
           </p>
         </div>
 
-        <div className="flex items-center gap-2.5">
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setShowHelp((prev) => !prev)}
+            className={`ma-pill rounded-xl px-3.5 py-2 text-xs font-extrabold uppercase tracking-wide ${
+              showHelp
+                ? 'bg-[#facc15] text-black'
+                : 'bg-[#faf6ec] text-zinc-900 hover:bg-white'
+            }`}
+          >
+            {showHelp ? 'Close Help' : '? Help'}
+          </button>
+
           {user ? (
             <div className="ma-pill flex items-center gap-3 rounded-xl bg-[#faf6ec] px-3.5 py-2 text-xs font-semibold text-zinc-900">
-              <span className="max-w-[180px] truncate">{user.email}</span>
+              <span className="max-w-[160px] truncate">{user.email}</span>
               <button
                 type="button"
                 onClick={handleSignOut}
@@ -598,13 +626,116 @@ export default function HomePage() {
             <button
               type="button"
               onClick={handleSignIn}
-              className="ma-pill rounded-xl bg-[#faf6ec] px-4 py-2 text-sm font-bold text-zinc-900 hover:bg-white"
+              className="ma-pill rounded-xl bg-[#faf6ec] px-4 py-2 text-xs font-extrabold uppercase tracking-wide text-zinc-900 hover:bg-white"
             >
               Sign in with Google
             </button>
           )}
         </div>
       </header>
+
+      {showHelp && (
+        <section className="ma-pill space-y-4 rounded-2xl bg-[#faf6ec] p-5 text-sm text-zinc-900">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b-2 border-black/15 pb-3">
+            <h2
+              className="ma-title text-lg font-bold uppercase tracking-wide text-zinc-950"
+              style={{ textShadow: 'none' }}
+            >
+              Rulebook &amp; Shelf Setup
+            </h2>
+            <a
+              href={MASTER_SHEET_COPY_URL}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="ma-pill inline-flex items-center gap-1.5 rounded-xl bg-[#15803d] px-3.5 py-1.5 text-xs font-extrabold text-white hover:bg-green-700"
+            >
+              Add your games. Make a copy, edit and upload &#8599;
+            </a>
+          </div>
+
+          <div className="grid gap-3 sm:grid-cols-2">
+            {/* Option A: Manual Shelf Setup */}
+            <div className="space-y-2 rounded-xl border-2 border-black bg-white p-3.5">
+              <h3 className="text-xs font-extrabold uppercase tracking-wide text-zinc-950">
+                Option 1: Manual Spreadsheet Setup
+              </h3>
+              <ol className="list-decimal space-y-1.5 pl-4 text-xs font-semibold text-zinc-800">
+                <li>
+                  Click{' '}
+                  <a
+                    href={MASTER_SHEET_COPY_URL}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="font-extrabold text-[#15803d] underline"
+                  >
+                    Make a copy
+                  </a>{' '}
+                  above and add your games to the{' '}
+                  <code className="rounded bg-black/10 px-1 py-0.5 font-mono text-[11px]">
+                    Shelf
+                  </code>{' '}
+                  tab.
+                </li>
+                <li>
+                  In Google Sheets, click{' '}
+                  <strong className="font-extrabold text-black">
+                    Share &rarr; General access &rarr; Anyone with the link
+                  </strong>{' '}
+                  (set role to{' '}
+                  <strong className="font-extrabold text-black">Viewer</strong>
+                  ).
+                </li>
+                <li>
+                  Paste your sheet URL into Step 1 and hit{' '}
+                  <strong className="font-extrabold text-black">
+                    Save &amp; Sync
+                  </strong>
+                  .
+                </li>
+              </ol>
+            </div>
+
+            {/* Option B: Photo + LLM Tip */}
+            <div className="space-y-2 rounded-xl border-2 border-black bg-white p-3.5">
+              <div className="flex items-center justify-between gap-2">
+                <h3 className="text-xs font-extrabold uppercase tracking-wide text-zinc-950">
+                  Option 2: Fast Photo Import (AI Tip)
+                </h3>
+                <button
+                  type="button"
+                  onClick={handleCopyAiPrompt}
+                  className="rounded-lg border-2 border-black bg-[#facc15] px-2.5 py-1 text-[11px] font-extrabold text-black hover:bg-yellow-300"
+                >
+                  {copiedPrompt ? 'Copied ✓' : 'Copy Prompt'}
+                </button>
+              </div>
+              <p className="text-xs font-semibold text-zinc-800">
+                Snap photos of your game shelves, open Gemini or ChatGPT, paste
+                your copied Google Sheet link, and paste this prompt:
+              </p>
+              <blockquote className="rounded-lg border border-black/20 bg-[#faf6ec] p-2.5 text-[11px] font-medium leading-relaxed text-zinc-900">
+                &ldquo;{AI_SHELF_PROMPT}&rdquo;
+              </blockquote>
+              <p className="text-[11px] font-semibold text-zinc-700">
+                Before syncing here, make sure your sheet is set to{' '}
+                <strong className="font-extrabold text-black">
+                  Share &rarr; General access &rarr; Anyone with the link
+                  (Viewer)
+                </strong>
+                .
+              </p>
+            </div>
+          </div>
+
+          <div className="rounded-xl border-2 border-black/20 bg-white/70 px-3.5 py-2.5 text-xs font-semibold text-zinc-800">
+            <strong className="font-extrabold text-black">Weekly Flow:</strong>{' '}
+            1. Sync your shelf once &rarr; 2. Opt in for Thursday so your games
+            join the slate &rarr; 3. Cast a secret ballot before 7:00 PM &rarr;
+            4. Log 1st (7 pts), 2nd (5 pts), and 3rd (3 pts) per table on the{' '}
+            <strong>Scores</strong> tab.
+          </div>
+        </section>
+      )}
 
       <div className="flex flex-wrap items-center justify-between gap-3">
         <nav className="flex gap-2.5" aria-label="Main views">
