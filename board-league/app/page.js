@@ -546,34 +546,35 @@ export default function HomePage() {
   }
 
   return (
-    <main className="mx-auto max-w-4xl space-y-6 p-6">
-      <header className="flex flex-wrap items-center justify-between gap-4 border-b pb-4">
+    <main className="mx-auto max-w-3xl space-y-6 px-4 py-8 sm:px-6">
+      {/* Header */}
+      <header className="flex flex-wrap items-center justify-between gap-4">
         <div>
-          <h1 className="text-2xl font-bold tracking-tight">
+          <h1 className="ma-title text-3xl font-bold uppercase tracking-wide text-white sm:text-4xl">
             Thursday Game Nights
           </h1>
-          <p className="text-sm text-gray-600">
+          <p className="mt-1 text-sm font-medium text-zinc-300">
             Weekly slate voting, table splits &amp; 7/5/3 standings
           </p>
         </div>
 
-        <div className="flex items-center gap-3">
+        <div className="flex items-center gap-2.5">
           {user ? (
-            <>
-              <span className="text-sm text-gray-600">{user.email}</span>
+            <div className="ma-pill flex items-center gap-3 rounded-xl bg-[#faf6ec] px-3.5 py-2 text-xs font-semibold text-zinc-900">
+              <span className="max-w-[180px] truncate">{user.email}</span>
               <button
                 type="button"
                 onClick={handleSignOut}
-                className="rounded-lg border px-3 py-1.5 text-sm font-medium hover:bg-gray-50"
+                className="rounded-lg border-2 border-black bg-white px-2.5 py-1 text-xs font-bold hover:bg-zinc-100"
               >
                 Sign out
               </button>
-            </>
+            </div>
           ) : (
             <button
               type="button"
               onClick={handleSignIn}
-              className="rounded-lg border px-3 py-1.5 text-sm font-medium hover:bg-gray-50"
+              className="ma-pill rounded-xl bg-[#faf6ec] px-4 py-2 text-sm font-bold text-zinc-900 hover:bg-white"
             >
               Sign in with Google
             </button>
@@ -581,15 +582,16 @@ export default function HomePage() {
         </div>
       </header>
 
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b pb-3">
-        <nav className="flex gap-2" aria-label="Main views">
+      {/* Navigation Tabs & Game Night Selector */}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <nav className="flex gap-2.5" aria-label="Main views">
           <button
             type="button"
             onClick={() => setActiveTab('choose')}
-            className={`rounded-lg px-4 py-2 text-sm font-medium transition ${
+            className={`ma-pill rounded-xl px-4 py-2 text-sm font-extrabold uppercase tracking-wide ${
               activeTab === 'choose'
-                ? 'bg-black text-white'
-                : 'border border-gray-300 bg-white text-gray-800 hover:bg-gray-50'
+                ? 'bg-[#facc15] text-black'
+                : 'bg-[#faf6ec] text-zinc-800 hover:bg-white'
             }`}
           >
             Choose Game
@@ -597,10 +599,10 @@ export default function HomePage() {
           <button
             type="button"
             onClick={() => setActiveTab('scores')}
-            className={`rounded-lg px-4 py-2 text-sm font-medium transition ${
+            className={`ma-pill rounded-xl px-4 py-2 text-sm font-extrabold uppercase tracking-wide ${
               activeTab === 'scores'
-                ? 'bg-black text-white'
-                : 'border border-gray-300 bg-white text-gray-800 hover:bg-gray-50'
+                ? 'bg-[#facc15] text-black'
+                : 'bg-[#faf6ec] text-zinc-800 hover:bg-white'
             }`}
           >
             Scores
@@ -610,7 +612,7 @@ export default function HomePage() {
         <div className="flex flex-wrap items-center gap-2">
           <label
             htmlFor="night-date-select"
-            className="text-xs font-medium text-gray-600"
+            className="text-xs font-bold uppercase tracking-wide text-zinc-300"
           >
             Game Night:
           </label>
@@ -619,7 +621,7 @@ export default function HomePage() {
             name="nightId"
             value={selectedNightId}
             onChange={(e) => handleNightChange(e.target.value)}
-            className="rounded-lg border border-gray-300 bg-white px-3 py-1.5 text-sm font-medium"
+            className="ma-pill rounded-xl bg-[#faf6ec] px-3 py-1.5 text-sm font-bold text-zinc-900"
           >
             {nights.map((n) => (
               <option key={n.id} value={n.id}>
@@ -632,7 +634,7 @@ export default function HomePage() {
           <button
             type="button"
             onClick={() => setShowAddDate((prev) => !prev)}
-            className="rounded-lg border border-gray-300 px-2.5 py-1.5 text-xs font-medium hover:bg-gray-50"
+            className="ma-pill rounded-xl bg-[#faf6ec] px-3 py-1.5 text-xs font-extrabold text-zinc-900 hover:bg-white"
           >
             {showAddDate ? 'Cancel' : '+ Date'}
           </button>
@@ -642,11 +644,11 @@ export default function HomePage() {
       {showAddDate && (
         <form
           onSubmit={handleAddCustomNight}
-          className="flex flex-wrap items-center gap-2 rounded-xl border bg-gray-50 p-3"
+          className="ma-pill flex flex-wrap items-center gap-3 rounded-xl bg-[#faf6ec] p-3.5"
         >
           <label
             htmlFor="custom-night-date"
-            className="text-xs font-medium text-gray-700"
+            className="text-xs font-bold uppercase tracking-wide text-zinc-800"
           >
             Add another date:
           </label>
@@ -657,11 +659,11 @@ export default function HomePage() {
             value={customDateInput}
             onChange={(e) => setCustomDateInput(e.target.value)}
             required
-            className="rounded-lg border border-gray-300 bg-white px-3 py-1.5 text-sm"
+            className="ma-input px-3 py-1.5 text-sm font-semibold"
           />
           <button
             type="submit"
-            className="rounded-lg bg-black px-3 py-1.5 text-xs font-medium text-white hover:bg-gray-800"
+            className="ma-pill rounded-xl bg-[#22c55e] px-3.5 py-1.5 text-xs font-extrabold uppercase text-black hover:bg-green-400"
           >
             Save Date
           </button>
@@ -670,168 +672,177 @@ export default function HomePage() {
 
       {activeTab === 'choose' ? (
         <>
-          <section className="space-y-4 rounded-xl border p-5">
-            <div className="flex items-center justify-between">
-              <h2 className="text-lg font-semibold">
-                1. Claim Your Name &amp; Shelf
-              </h2>
-              {activePlayer && (
-                <span className="rounded-full bg-gray-100 px-3 py-1 text-xs font-medium text-gray-800">
-                  Playing as {activePlayer.name}
-                </span>
-              )}
-            </div>
-
-            <div className="flex flex-wrap gap-2">
-              {players.map((player) => {
-                const isSelected = player.id === selectedPlayerId;
-                return (
-                  <button
-                    key={player.id}
-                    type="button"
-                    onClick={() => handleSelectPlayer(player)}
-                    className={`rounded-lg border px-3 py-1.5 text-sm font-medium transition ${
-                      isSelected
-                        ? 'border-black bg-black text-white'
-                        : 'border-gray-300 bg-white text-gray-900 hover:bg-gray-50'
-                    }`}
-                  >
-                    {player.name}
-                  </button>
-                );
-              })}
-            </div>
-
-            <form onSubmit={handleSaveAndSyncSheet} className="flex gap-2">
-              <label htmlFor="sheet-url" className="sr-only">
-                Google Sheet URL
-              </label>
-              <input
-                id="sheet-url"
-                name="sheetUrl"
-                type="url"
-                value={sheetInput}
-                onChange={(e) => setSheetInput(e.target.value)}
-                placeholder="Paste your Google Sheet URL (Shelf tab, Anyone with link can view)"
-                className="flex-1 rounded-lg border border-gray-300 px-3 py-2 text-sm"
-              />
-              <button
-                type="submit"
-                disabled={isSyncing}
-                className="rounded-lg bg-black px-4 py-2 text-sm font-medium text-white hover:bg-gray-800 disabled:opacity-50"
-              >
-                {isSyncing ? 'Syncing...' : 'Save & Sync'}
-              </button>
-            </form>
-
-            {statusMessage && (
-              <p className="text-sm text-gray-700">{statusMessage}</p>
-            )}
-          </section>
-
-          <section className="space-y-4 rounded-xl border p-5">
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <div>
-                <h2 className="text-lg font-semibold">
-                  2. Opt In for{' '}
-                  {activeNight
-                    ? formatNightDate(activeNight.night_date)
-                    : 'Thursday'}
+          {/* Step 1: Claim Name & Shelf */}
+          <section className="ma-card">
+            <div className="ma-card-inner space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h2 className="ma-title text-xl font-bold uppercase tracking-wide text-zinc-900" style={{ textShadow: 'none' }}>
+                  1. Claim Your Name &amp; Shelf
                 </h2>
-                <p className="text-sm text-gray-600">
-                  {optedInPlayers.length} opted in · {eligibleGames.length} game
-                  {eligibleGames.length === 1 ? '' : 's'} on the slate ·{' '}
-                  {optedInAndVotedCount} of {optedInPlayers.length} vote
-                  {optedInPlayers.length === 1 ? '' : 's'} locked
-                </p>
+                {activePlayer && (
+                  <span className="rounded-full border-2 border-black bg-[#facc15] px-3 py-0.5 text-xs font-extrabold text-black">
+                    Playing as {activePlayer.name}
+                  </span>
+                )}
               </div>
 
-              {activePlayer && (
-                <button
-                  type="button"
-                  onClick={() => handleToggleRsvp(activePlayer.id)}
-                  disabled={isTogglingRsvp}
-                  className={`rounded-lg px-4 py-2 text-sm font-medium transition disabled:opacity-50 ${
-                    activePlayerIsOptedIn
-                      ? 'border border-emerald-300 bg-emerald-50 text-emerald-900 hover:bg-emerald-100'
-                      : 'bg-black text-white hover:bg-gray-800'
-                  }`}
-                >
-                  {activePlayerIsOptedIn
-                    ? `✓ ${activePlayer.name} is In (Opt Out)`
-                    : `Opt In as ${activePlayer.name}`}
-                </button>
-              )}
-            </div>
-
-            {optedInPlayers.length === 0 ? (
-              <p className="rounded-lg bg-gray-50 px-4 py-3 text-sm text-gray-600">
-                Nobody has opted in yet. Opt in above to add your shelf to this
-                Thursday&apos;s ballot.
-              </p>
-            ) : (
-              <div className="grid gap-2 sm:grid-cols-2">
-                {optedInPlayers.map((player) => {
-                  const hasVoted = votedPlayerIds.has(player.id);
-                  const shelfCount = gameCountByPlayer.get(player.id) || 0;
+              <div className="flex flex-wrap gap-2">
+                {players.map((player) => {
+                  const isSelected = player.id === selectedPlayerId;
                   return (
-                    <div
-                      key={player.id}
-                      className="flex items-center justify-between rounded-lg border bg-white px-3.5 py-2.5 text-sm"
-                    >
-                      <div className="flex items-center gap-2">
-                        <span className="font-medium">{player.name}</span>
-                        <span className="text-xs text-gray-500">
-                          ({shelfCount} game{shelfCount === 1 ? '' : 's'})
-                        </span>
-                        <button
-                          type="button"
-                          onClick={() => handleToggleRsvp(player.id)}
-                          disabled={isTogglingRsvp}
-                          className="text-xs text-gray-400 hover:text-red-600"
-                          title={`Opt ${player.name} out`}
-                        >
-                          &times;
-                        </button>
-                      </div>
-
-                      {hasVoted ? (
-                        <span className="rounded-full bg-emerald-100 px-2.5 py-0.5 text-xs font-medium text-emerald-800">
-                          Vote Locked
-                        </span>
-                      ) : (
-                        <span className="rounded-full bg-amber-100 px-2.5 py-0.5 text-xs font-medium text-amber-800">
-                          In · Needs Vote
-                        </span>
-                      )}
-                    </div>
-                  );
-                })}
-              </div>
-            )}
-
-            {notOptedInPlayers.length > 0 && (
-              <div className="space-y-2 border-t pt-3">
-                <p className="text-xs font-medium text-gray-500">
-                  Not opted in yet (click to mark In &amp; add their games):
-                </p>
-                <div className="flex flex-wrap gap-1.5">
-                  {notOptedInPlayers.map((player) => (
                     <button
                       key={player.id}
                       type="button"
-                      onClick={() => handleToggleRsvp(player.id)}
-                      disabled={isTogglingRsvp}
-                      className="rounded-full border border-dashed border-gray-300 px-3 py-1 text-xs font-medium text-gray-600 hover:border-gray-500 hover:bg-gray-50 hover:text-gray-900 disabled:opacity-50"
+                      onClick={() => handleSelectPlayer(player)}
+                      className={`ma-pill rounded-full px-3.5 py-1.5 text-sm font-bold ${
+                        isSelected
+                          ? 'bg-[#15803d] text-white'
+                          : 'bg-white text-zinc-900 hover:bg-amber-50'
+                      }`}
                     >
-                      + {player.name}
+                      {isSelected ? `✓ ${player.name}` : player.name}
                     </button>
-                  ))}
-                </div>
+                  );
+                })}
               </div>
-            )}
+
+              <form onSubmit={handleSaveAndSyncSheet} className="flex flex-wrap gap-2">
+                <label htmlFor="sheet-url" className="sr-only">
+                  Google Sheet URL
+                </label>
+                <input
+                  id="sheet-url"
+                  name="sheetUrl"
+                  type="url"
+                  value={sheetInput}
+                  onChange={(e) => setSheetInput(e.target.value)}
+                  placeholder="Paste your Google Sheet URL (Shelf tab, Anyone with link can view)"
+                  className="ma-input min-w-[220px] flex-1 px-3.5 py-2 text-sm font-medium"
+                />
+                <button
+                  type="submit"
+                  disabled={isSyncing}
+                  className="ma-pill rounded-xl bg-zinc-900 px-4 py-2 text-sm font-extrabold text-white hover:bg-zinc-800 disabled:opacity-50"
+                >
+                  {isSyncing ? 'Syncing...' : 'Save & Sync'}
+                </button>
+              </form>
+
+              {statusMessage && (
+                <p className="text-sm font-semibold text-zinc-800">{statusMessage}</p>
+              )}
+            </div>
           </section>
 
+          {/* Step 2: Opt In for Thursday */}
+          <section className="ma-card">
+            <div className="ma-card-inner space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <h2 className="ma-title text-xl font-bold uppercase tracking-wide text-zinc-900" style={{ textShadow: 'none' }}>
+                    2. Opt In for{' '}
+                    {activeNight
+                      ? formatNightDate(activeNight.night_date)
+                      : 'Thursday'}
+                  </h2>
+                  <p className="text-sm font-semibold text-zinc-700">
+                    {optedInPlayers.length} In · {eligibleGames.length} game
+                    {eligibleGames.length === 1 ? '' : 's'} on the slate ·{' '}
+                    {optedInAndVotedCount} of {optedInPlayers.length} vote
+                    {optedInPlayers.length === 1 ? '' : 's'} locked
+                  </p>
+                </div>
+
+                {activePlayer && (
+                  <button
+                    type="button"
+                    onClick={() => handleToggleRsvp(activePlayer.id)}
+                    disabled={isTogglingRsvp}
+                    className={`ma-pill rounded-xl px-4 py-2 text-sm font-extrabold disabled:opacity-50 ${
+                      activePlayerIsOptedIn
+                        ? 'bg-[#15803d] text-white hover:bg-green-700'
+                        : 'bg-[#facc15] text-black hover:bg-yellow-300'
+                    }`}
+                  >
+                    {activePlayerIsOptedIn
+                      ? `✓ ${activePlayer.name} is In (Opt Out)`
+                      : `Opt In as ${activePlayer.name}`}
+                  </button>
+                )}
+              </div>
+
+              {optedInPlayers.length === 0 ? (
+                <p className="rounded-xl border-2 border-dashed border-black/40 bg-white/70 px-4 py-3 text-sm font-semibold text-zinc-700">
+                  Nobody has opted in yet. Opt in above to add your shelf to this
+                  Thursday&apos;s ballot.
+                </p>
+              ) : (
+                <div className="grid gap-2.5 sm:grid-cols-2">
+                  {optedInPlayers.map((player) => {
+                    const hasVoted = votedPlayerIds.has(player.id);
+                    const shelfCount = gameCountByPlayer.get(player.id) || 0;
+                    return (
+                      <div
+                        key={player.id}
+                        className="flex items-center justify-between rounded-xl border-2 border-black bg-white px-3.5 py-2.5 text-sm shadow-[0_2px_0_#111]"
+                      >
+                        <div className="flex items-center gap-2">
+                          <span className="font-extrabold text-zinc-900">
+                            {player.name}
+                          </span>
+                          <span className="text-xs font-semibold text-zinc-500">
+                            ({shelfCount} game{shelfCount === 1 ? '' : 's'})
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => handleToggleRsvp(player.id)}
+                            disabled={isTogglingRsvp}
+                            className="text-xs font-bold text-zinc-400 hover:text-red-600"
+                            title={`Opt ${player.name} out`}
+                          >
+                            &times;
+                          </button>
+                        </div>
+
+                        {hasVoted ? (
+                          <span className="rounded-full border border-black bg-[#86efac] px-2.5 py-0.5 text-xs font-extrabold text-black">
+                            Vote Locked ✓
+                          </span>
+                        ) : (
+                          <span className="rounded-full border border-black bg-[#fde047] px-2.5 py-0.5 text-xs font-extrabold text-black">
+                            In · Needs Vote
+                          </span>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+
+              {notOptedInPlayers.length > 0 && (
+                <div className="space-y-2 border-t-2 border-black/15 pt-3">
+                  <p className="text-xs font-bold uppercase tracking-wide text-zinc-600">
+                    Not opted in yet (click to mark In &amp; add their games):
+                  </p>
+                  <div className="flex flex-wrap gap-1.5">
+                    {notOptedInPlayers.map((player) => (
+                      <button
+                        key={player.id}
+                        type="button"
+                        onClick={() => handleToggleRsvp(player.id)}
+                        disabled={isTogglingRsvp}
+                        className="rounded-full border-2 border-dashed border-black/50 bg-white px-3 py-1 text-xs font-bold text-zinc-700 hover:border-black hover:bg-amber-50 hover:text-black disabled:opacity-50"
+                      >
+                        + {player.name}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
+          </section>
+
+          {/* Step 3: Blind Game Vote */}
           <BlindGameVoter
             players={players}
             games={eligibleGames}
@@ -852,286 +863,317 @@ export default function HomePage() {
         </>
       ) : (
         <>
-          <section className="space-y-4 rounded-xl border p-5">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div>
-                <h2 className="text-lg font-semibold">
-                  Log Table Results —{' '}
-                  {activeNight
-                    ? formatNightDate(activeNight.night_date)
-                    : 'Select Date'}
-                </h2>
-                <p className="text-sm text-gray-600">
-                  Log 2+ tables or games for the same night (1st: 7 pts · 2nd: 5
-                  pts · 3rd: 3 pts).
-                </p>
-              </div>
-              <span className="rounded-full bg-gray-100 px-3 py-1 text-xs font-medium text-gray-800">
-                {selectedNightResults.length} game
-                {selectedNightResults.length === 1 ? '' : 's'} logged this night
-              </span>
-            </div>
-
-            <form onSubmit={handleLogPodium} className="space-y-3">
-              <div className="grid gap-3 sm:grid-cols-3">
+          {/* Scores Tab: Log Table Podium */}
+          <section className="ma-card">
+            <div className="ma-card-inner space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
                 <div>
-                  <label
-                    htmlFor="table-label-input"
-                    className="mb-1 block text-xs font-medium text-gray-700"
-                  >
-                    Table / Split
-                  </label>
-                  <input
-                    id="table-label-input"
-                    name="tableLabel"
-                    type="text"
-                    value={tableLabel}
-                    onChange={(e) => setTableLabel(e.target.value)}
-                    placeholder="Table 1"
-                    className="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm"
-                  />
+                  <h2 className="ma-title text-xl font-bold uppercase tracking-wide text-zinc-900" style={{ textShadow: 'none' }}>
+                    Log Table Results —{' '}
+                    {activeNight
+                      ? formatNightDate(activeNight.night_date)
+                      : 'Select Date'}
+                  </h2>
+                  <p className="text-sm font-semibold text-zinc-700">
+                    Log 2+ tables or games for the same night (1st: 7 pts · 2nd: 5
+                    pts · 3rd: 3 pts).
+                  </p>
                 </div>
-
-                <div className="sm:col-span-2">
-                  <label
-                    htmlFor="scored-game-name"
-                    className="mb-1 block text-xs font-medium text-gray-700"
-                  >
-                    Game Played
-                  </label>
-                  <input
-                    ref={gameInputRef}
-                    id="scored-game-name"
-                    name="scoredGameName"
-                    list="synced-games-list"
-                    type="text"
-                    value={scoredGameName}
-                    onChange={(e) => setScoredGameName(e.target.value)}
-                    placeholder="Pick from synced games or type any title..."
-                    className="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm"
-                  />
-                  <datalist id="synced-games-list">
-                    {uniqueGameTitles.map((title) => (
-                      <option key={title} value={title} />
-                    ))}
-                  </datalist>
-                </div>
+                <span className="rounded-full border-2 border-black bg-[#facc15] px-3 py-1 text-xs font-extrabold text-black">
+                  {selectedNightResults.length} game
+                  {selectedNightResults.length === 1 ? '' : 's'} logged this night
+                </span>
               </div>
 
-              <div className="grid gap-3 sm:grid-cols-3">
-                <div>
-                  <label
-                    htmlFor="first-place-select"
-                    className="mb-1 block text-xs font-medium text-gray-700"
-                  >
-                    1st Place (+7 pts)
-                  </label>
-                  <select
-                    id="first-place-select"
-                    name="firstPlaceId"
-                    value={firstPlaceId}
-                    onChange={(e) => setFirstPlaceId(e.target.value)}
-                    className="w-full rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm"
-                  >
-                    <option value="">Select player...</option>
-                    {players.map((p) => (
-                      <option key={p.id} value={p.id}>
-                        {p.name}
-                      </option>
-                    ))}
-                  </select>
+              <form onSubmit={handleLogPodium} className="space-y-3">
+                <div className="grid gap-3 sm:grid-cols-3">
+                  <div>
+                    <label
+                      htmlFor="table-label-input"
+                      className="mb-1 block text-xs font-extrabold uppercase tracking-wide text-zinc-800"
+                    >
+                      Table / Split
+                    </label>
+                    <input
+                      id="table-label-input"
+                      name="tableLabel"
+                      type="text"
+                      value={tableLabel}
+                      onChange={(e) => setTableLabel(e.target.value)}
+                      placeholder="Table 1"
+                      className="ma-input w-full px-3 py-2 text-sm font-semibold"
+                    />
+                  </div>
+
+                  <div className="sm:col-span-2">
+                    <label
+                      htmlFor="scored-game-name"
+                      className="mb-1 block text-xs font-extrabold uppercase tracking-wide text-zinc-800"
+                    >
+                      Game Played
+                    </label>
+                    <input
+                      ref={gameInputRef}
+                      id="scored-game-name"
+                      name="scoredGameName"
+                      list="synced-games-list"
+                      type="text"
+                      value={scoredGameName}
+                      onChange={(e) => setScoredGameName(e.target.value)}
+                      placeholder="Pick from synced games or type any title..."
+                      className="ma-input w-full px-3 py-2 text-sm font-semibold"
+                    />
+                    <datalist id="synced-games-list">
+                      {uniqueGameTitles.map((title) => (
+                        <option key={title} value={title} />
+                      ))}
+                    </datalist>
+                  </div>
                 </div>
 
-                <div>
-                  <label
-                    htmlFor="second-place-select"
-                    className="mb-1 block text-xs font-medium text-gray-700"
-                  >
-                    2nd Place (+5 pts)
-                  </label>
-                  <select
-                    id="second-place-select"
-                    name="secondPlaceId"
-                    value={secondPlaceId}
-                    onChange={(e) => setSecondPlaceId(e.target.value)}
-                    className="w-full rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm"
-                  >
-                    <option value="">Select player...</option>
-                    {players.map((p) => (
-                      <option key={p.id} value={p.id}>
-                        {p.name}
-                      </option>
-                    ))}
-                  </select>
+                <div className="grid gap-3 sm:grid-cols-3">
+                  <div>
+                    <label
+                      htmlFor="first-place-select"
+                      className="mb-1 block text-xs font-extrabold uppercase tracking-wide text-zinc-800"
+                    >
+                      1st Place (+7 pts)
+                    </label>
+                    <select
+                      id="first-place-select"
+                      name="firstPlaceId"
+                      value={firstPlaceId}
+                      onChange={(e) => setFirstPlaceId(e.target.value)}
+                      className="ma-input w-full px-3 py-2 text-sm font-semibold"
+                    >
+                      <option value="">Select player...</option>
+                      {players.map((p) => (
+                        <option key={p.id} value={p.id}>
+                          {p.name}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div>
+                    <label
+                      htmlFor="second-place-select"
+                      className="mb-1 block text-xs font-extrabold uppercase tracking-wide text-zinc-800"
+                    >
+                      2nd Place (+5 pts)
+                    </label>
+                    <select
+                      id="second-place-select"
+                      name="secondPlaceId"
+                      value={secondPlaceId}
+                      onChange={(e) => setSecondPlaceId(e.target.value)}
+                      className="ma-input w-full px-3 py-2 text-sm font-semibold"
+                    >
+                      <option value="">Select player...</option>
+                      {players.map((p) => (
+                        <option key={p.id} value={p.id}>
+                          {p.name}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div>
+                    <label
+                      htmlFor="third-place-select"
+                      className="mb-1 block text-xs font-extrabold uppercase tracking-wide text-zinc-800"
+                    >
+                      3rd Place (+3 pts)
+                    </label>
+                    <select
+                      id="third-place-select"
+                      name="thirdPlaceId"
+                      value={thirdPlaceId}
+                      onChange={(e) => setThirdPlaceId(e.target.value)}
+                      className="ma-input w-full px-3 py-2 text-sm font-semibold"
+                    >
+                      <option value="">Select player...</option>
+                      {players.map((p) => (
+                        <option key={p.id} value={p.id}>
+                          {p.name}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
                 </div>
 
-                <div>
-                  <label
-                    htmlFor="third-place-select"
-                    className="mb-1 block text-xs font-medium text-gray-700"
+                <div className="flex flex-wrap items-center gap-2.5 pt-1">
+                  <button
+                    type="submit"
+                    disabled={isSavingScores}
+                    className="ma-pill rounded-xl bg-[#facc15] px-4 py-2 text-sm font-extrabold text-black hover:bg-yellow-300 disabled:opacity-50"
                   >
-                    3rd Place (+3 pts)
-                  </label>
-                  <select
-                    id="third-place-select"
-                    name="thirdPlaceId"
-                    value={thirdPlaceId}
-                    onChange={(e) => setThirdPlaceId(e.target.value)}
-                    className="w-full rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm"
+                    {isSavingScores ? 'Saving...' : 'Save Table Scores'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleSaveAndAddAnother}
+                    disabled={isSavingScores}
+                    className="ma-pill rounded-xl bg-white px-4 py-2 text-sm font-extrabold text-zinc-900 hover:bg-amber-50 disabled:opacity-50"
                   >
-                    <option value="">Select player...</option>
-                    {players.map((p) => (
-                      <option key={p.id} value={p.id}>
-                        {p.name}
-                      </option>
-                    ))}
-                  </select>
+                    + Add Another Game on This Date
+                  </button>
                 </div>
-              </div>
+              </form>
 
-              <div className="flex flex-wrap items-center gap-2 pt-1">
-                <button
-                  type="submit"
-                  disabled={isSavingScores}
-                  className="rounded-lg bg-black px-4 py-2 text-sm font-medium text-white hover:bg-gray-800 disabled:opacity-50"
-                >
-                  {isSavingScores ? 'Saving...' : 'Save Table Scores'}
-                </button>
-                <button
-                  type="button"
-                  onClick={handleSaveAndAddAnother}
-                  disabled={isSavingScores}
-                  className="rounded-lg border border-gray-300 bg-white px-4 py-2 text-sm font-medium text-gray-900 hover:bg-gray-50 disabled:opacity-50"
-                >
-                  + Add Another Game on This Date
-                </button>
-              </div>
-            </form>
+              {scoreMessage && (
+                <p className="text-sm font-semibold text-zinc-800">{scoreMessage}</p>
+              )}
 
-            {scoreMessage && (
-              <p className="text-sm text-gray-700">{scoreMessage}</p>
-            )}
-
-            {selectedNightResults.length > 0 && (
-              <div className="space-y-2 border-t pt-4">
-                <h3 className="text-xs font-semibold uppercase tracking-wide text-gray-500">
-                  Logged on{' '}
-                  {activeNight
-                    ? formatNightDate(activeNight.night_date)
-                    : 'This Night'}
-                </h3>
-                <div className="space-y-2">
-                  {selectedNightResults.map((res) => {
-                    const p1 = playerMap.get(res.first_player_id)?.name;
-                    const p2 = playerMap.get(res.second_player_id)?.name;
-                    const p3 = playerMap.get(res.third_player_id)?.name;
-                    return (
-                      <div
-                        key={res.id}
-                        className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-gray-50 px-3 py-2 text-sm"
-                      >
-                        <div>
-                          <span className="font-semibold">
-                            {res.table_label ? `${res.table_label}: ` : ''}
-                            {res.game_name}
-                          </span>
-                          <span className="ml-2 text-xs text-gray-600">
-                            {p1 ? `1st ${p1} (7)` : ''}
-                            {p2 ? ` · 2nd ${p2} (5)` : ''}
-                            {p3 ? ` · 3rd ${p3} (3)` : ''}
-                          </span>
-                        </div>
-                        <button
-                          type="button"
-                          onClick={() => handleDeleteResult(res.id)}
-                          className="text-xs text-red-600 hover:underline"
+              {selectedNightResults.length > 0 && (
+                <div className="space-y-2 border-t-2 border-black/15 pt-4">
+                  <h3 className="text-xs font-extrabold uppercase tracking-wide text-zinc-600">
+                    Logged on{' '}
+                    {activeNight
+                      ? formatNightDate(activeNight.night_date)
+                      : 'This Night'}
+                  </h3>
+                  <div className="space-y-2">
+                    {selectedNightResults.map((res) => {
+                      const p1 = playerMap.get(res.first_player_id)?.name;
+                      const p2 = playerMap.get(res.second_player_id)?.name;
+                      const p3 = playerMap.get(res.third_player_id)?.name;
+                      return (
+                        <div
+                          key={res.id}
+                          className="flex flex-wrap items-center justify-between gap-2 rounded-xl border-2 border-black bg-white px-3.5 py-2 text-sm"
                         >
-                          Delete
-                        </button>
-                      </div>
-                    );
-                  })}
+                          <div>
+                            <span className="font-extrabold">
+                              {res.table_label ? `${res.table_label}: ` : ''}
+                              {res.game_name}
+                            </span>
+                            <span className="ml-2 text-xs font-semibold text-zinc-600">
+                              {p1 ? `1st ${p1} (7)` : ''}
+                              {p2 ? ` · 2nd ${p2} (5)` : ''}
+                              {p3 ? ` · 3rd ${p3} (3)` : ''}
+                            </span>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => handleDeleteResult(res.id)}
+                            className="text-xs font-bold text-red-600 hover:underline"
+                          >
+                            Delete
+                          </button>
+                        </div>
+                      );
+                    })}
+                  </div>
                 </div>
-              </div>
-            )}
+              )}
+            </div>
           </section>
 
-          <section className="space-y-3 rounded-xl border p-5">
-            <h2 className="text-lg font-semibold">
-              Season Standings (7 / 5 / 3)
-            </h2>
-            <div className="divide-y rounded-lg border">
-              {standings.map((player, index) => (
-                <div
-                  key={player.id}
-                  className="flex items-center justify-between px-4 py-2.5 text-sm"
-                >
-                  <div className="flex items-center gap-3">
-                    <span className="text-gray-400">#{index + 1}</span>
-                    <span className="font-medium">{player.name}</span>
-                    {player.seasonWins > 0 && (
-                      <span className="rounded-full bg-gray-100 px-2 py-0.5 text-xs text-gray-600">
-                        {player.seasonWins}W
+          {/* Season Standings */}
+          <section className="ma-card">
+            <div className="ma-card-inner space-y-3">
+              <h2 className="ma-title text-xl font-bold uppercase tracking-wide text-zinc-900" style={{ textShadow: 'none' }}>
+                Season Standings (7 / 5 / 3)
+              </h2>
+              <div className="divide-y-2 divide-black/10 overflow-hidden rounded-xl border-2 border-black bg-white">
+                {standings.map((player, index) => {
+                  const rankBadge =
+                    index === 0
+                      ? 'bg-[#facc15]'
+                      : index === 1
+                        ? 'bg-zinc-200'
+                        : index === 2
+                          ? 'bg-[#fdba74]'
+                          : 'bg-zinc-100';
+                  return (
+                    <div
+                      key={player.id}
+                      className="flex items-center justify-between px-4 py-2.5 text-sm"
+                    >
+                      <div className="flex items-center gap-3">
+                        <span
+                          className={`inline-flex h-6 w-7 items-center justify-center rounded-md border border-black text-xs font-extrabold ${rankBadge}`}
+                        >
+                          #{index + 1}
+                        </span>
+                        <span className="font-extrabold text-zinc-900">
+                          {player.name}
+                        </span>
+                        {player.seasonWins > 0 && (
+                          <span className="rounded-full border border-black bg-emerald-100 px-2 py-0.5 text-xs font-bold text-emerald-950">
+                            {player.seasonWins}W
+                          </span>
+                        )}
+                      </div>
+                      <span className="font-extrabold text-zinc-900">
+                        {player.seasonPoints} pts
                       </span>
-                    )}
-                  </div>
-                  <span className="font-semibold">{player.seasonPoints} pts</span>
-                </div>
-              ))}
+                    </div>
+                  );
+                })}
+              </div>
             </div>
           </section>
 
           {results.length > 0 && (
-            <section className="space-y-3 rounded-xl border p-5">
-              <h2 className="text-lg font-semibold">All Logged Nights</h2>
-              <div className="space-y-3">
-                {nights
-                  .filter((n) => results.some((r) => r.night_id === n.id))
-                  .map((night) => {
-                    const nightGames = results.filter(
-                      (r) => r.night_id === night.id
-                    );
-                    return (
-                      <div key={night.id} className="rounded-lg border p-3">
-                        <div className="mb-2 text-sm font-semibold">
-                          {formatNightDate(night.night_date)}
-                        </div>
-                        <div className="space-y-1">
-                          {nightGames.map((res) => {
-                            const p1 = playerMap.get(res.first_player_id)?.name;
-                            const p2 = playerMap.get(res.second_player_id)?.name;
-                            const p3 = playerMap.get(res.third_player_id)?.name;
-                            return (
-                              <div
-                                key={res.id}
-                                className="flex flex-wrap items-center justify-between text-xs text-gray-700"
-                              >
-                                <span>
-                                  <strong>
-                                    {res.table_label
-                                      ? `${res.table_label} · `
-                                      : ''}
-                                    {res.game_name}
-                                  </strong>
-                                  {' — '}
-                                  {p1 ? `1st ${p1}` : ''}
-                                  {p2 ? `, 2nd ${p2}` : ''}
-                                  {p3 ? `, 3rd ${p3}` : ''}
-                                </span>
-                                <button
-                                  type="button"
-                                  onClick={() => handleDeleteResult(res.id)}
-                                  className="text-red-600 hover:underline"
+            <section className="ma-card">
+              <div className="ma-card-inner space-y-3">
+                <h2 className="ma-title text-xl font-bold uppercase tracking-wide text-zinc-900" style={{ textShadow: 'none' }}>
+                  All Logged Nights
+                </h2>
+                <div className="space-y-3">
+                  {nights
+                    .filter((n) => results.some((r) => r.night_id === n.id))
+                    .map((night) => {
+                      const nightGames = results.filter(
+                        (r) => r.night_id === night.id
+                      );
+                      return (
+                        <div
+                          key={night.id}
+                          className="rounded-xl border-2 border-black bg-white p-3.5"
+                        >
+                          <div className="mb-2 text-sm font-extrabold">
+                            {formatNightDate(night.night_date)}
+                          </div>
+                          <div className="space-y-1.5">
+                            {nightGames.map((res) => {
+                              const p1 = playerMap.get(res.first_player_id)?.name;
+                              const p2 = playerMap.get(res.second_player_id)?.name;
+                              const p3 = playerMap.get(res.third_player_id)?.name;
+                              return (
+                                <div
+                                  key={res.id}
+                                  className="flex flex-wrap items-center justify-between text-xs font-semibold text-zinc-700"
                                 >
-                                  Delete
-                                </button>
-                              </div>
-                            );
-                          })}
+                                  <span>
+                                    <strong className="font-extrabold text-black">
+                                      {res.table_label
+                                        ? `${res.table_label} · `
+                                        : ''}
+                                      {res.game_name}
+                                    </strong>
+                                    {' — '}
+                                    {p1 ? `1st ${p1}` : ''}
+                                    {p2 ? `, 2nd ${p2}` : ''}
+                                    {p3 ? `, 3rd ${p3}` : ''}
+                                  </span>
+                                  <button
+                                    type="button"
+                                    onClick={() => handleDeleteResult(res.id)}
+                                    className="font-bold text-red-600 hover:underline"
+                                  >
+                                    Delete
+                                  </button>
+                                </div>
+                              );
+                            })}
+                          </div>
                         </div>
-                      </div>
-                    );
-                  })}
+                      );
+                    })}
+                </div>
               </div>
             </section>
           )}
