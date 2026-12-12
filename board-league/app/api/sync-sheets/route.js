@@ -2,11 +2,14 @@ import { NextResponse } from 'next/server';
 import { createClient } from '@supabase/supabase-js';
 
 function getAdminSupabase() {
-  return createClient(
-    process.env.NEXT_PUBLIC_SUPABASE_URL,
-    process.env.SUPABASE_SERVICE_ROLE_KEY,
-    { auth: { persistSession: false } }
-  );
+  const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
+  const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
+  if (!url || !serviceKey) {
+    throw new Error('Missing NEXT_PUBLIC_SUPABASE_URL or SUPABASE_SERVICE_ROLE_KEY in Vercel.');
+  }
+  return createClient(url, serviceKey, {
+    auth: { persistSession: false },
+  });
 }
 
 function parseCsvLine(line) {
@@ -36,11 +39,11 @@ function parseCsvLine(line) {
 
 export async function POST(request) {
   try {
-    const { playerId, sheetUrl } = await request.json();
+    const { playerId, playerName, sheetUrl } = await request.json();
 
-    if (!playerId || !sheetUrl) {
+    if ((!playerId && !playerName) || !sheetUrl) {
       return NextResponse.json(
-        { error: 'Missing playerId or sheetUrl' },
+        { error: 'Missing player or sheetUrl' },
         { status: 400 }
       );
     }
@@ -95,15 +98,34 @@ export async function POST(request) {
 
     const supabase = getAdminSupabase();
 
-    const { data: player, error: playerErr } = await supabase
-      .from('players')
-      .select('id, name')
-      .eq('id', playerId)
-      .single();
+    let player = null;
+    if (playerId && !String(playerId).startsWith('local-')) {
+      const { data, error } = await supabase
+        .from('players')
+        .select('id, name')
+        .eq('id', playerId)
+        .maybeSingle();
+      if (error) {
+        return NextResponse.json({ error: error.message }, { status: 500 });
+      }
+      player = data;
+    }
 
-    if (playerErr || !player) {
+    if (!player && playerName) {
+      const { data, error } = await supabase
+        .from('players')
+        .select('id, name')
+        .eq('name', playerName)
+        .maybeSingle();
+      if (error) {
+        return NextResponse.json({ error: error.message }, { status: 500 });
+      }
+      player = data;
+    }
+
+    if (!player) {
       return NextResponse.json(
-        { error: 'Player not found in database.' },
+        { error: `Player not found in database (id: ${playerId || 'none'}).` },
         { status: 404 }
       );
     }
