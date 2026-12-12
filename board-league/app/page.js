@@ -51,7 +51,6 @@ function getLockDeadlineMs(isoDate) {
   if (!isoDate) return null;
   const [y, m, d] = isoDate.split('-').map(Number);
   if (!y || !m || !d) return null;
-  // 5:00 PM (17:00:00) local time on that game night date
   return new Date(y, m - 1, d, 17, 0, 0, 0).getTime();
 }
 
@@ -89,6 +88,7 @@ export default function HomePage() {
   const [selectedPlayerId, setSelectedPlayerId] = useState('');
   const [sheetInput, setSheetInput] = useState('');
   const [statusMessage, setStatusMessage] = useState('');
+  const [rsvpErrorMessage, setRsvpErrorMessage] = useState('');
   const [isSyncing, setIsSyncing] = useState(false);
   const [games, setGames] = useState([]);
 
@@ -100,7 +100,6 @@ export default function HomePage() {
   const [copiedPrompt, setCopiedPrompt] = useState(false);
   const [nowMs, setNowMs] = useState(null);
 
-  // Voting, RSVP & multi-table state for the selected night
   const [sessionsByTable, setSessionsByTable] = useState({ 1: null, 2: null });
   const [votes, setVotes] = useState([]);
   const [rsvps, setRsvps] = useState([]);
@@ -170,10 +169,22 @@ export default function HomePage() {
       setSelectedNightId(activeNightId);
     }
 
-    const { data: playerRows, error: playerErr } = await supabase
+    let { data: playerRows, error: playerErr } = await supabase
       .from('players')
       .select('*')
       .order('name', { ascending: true });
+
+    // Auto-seed players in Supabase if empty so real UUIDs are always available
+    if (!playerErr && (!playerRows || playerRows.length === 0)) {
+      const { data: seededPlayers } = await supabase
+        .from('players')
+        .insert(DEFAULT_PLAYERS.map((p) => ({ name: p.name })))
+        .select('*')
+        .order('name', { ascending: true });
+      if (seededPlayers && seededPlayers.length > 0) {
+        playerRows = seededPlayers;
+      }
+    }
 
     let activePlayers = DEFAULT_PLAYERS;
     if (!playerErr && playerRows && playerRows.length > 0) {
@@ -184,9 +195,13 @@ export default function HomePage() {
     }
 
     const chosenPlayerId =
-      preferredPlayerId ||
-      selectedPlayerId ||
-      (activePlayers[0] ? activePlayers[0].id : '');
+      preferredPlayerId && activePlayers.some((p) => p.id === preferredPlayerId)
+        ? preferredPlayerId
+        : selectedPlayerId && activePlayers.some((p) => p.id === selectedPlayerId)
+          ? selectedPlayerId
+          : activePlayers[0]
+            ? activePlayers[0].id
+            : '';
 
     if (chosenPlayerId) {
       setSelectedPlayerId(chosenPlayerId);
@@ -240,10 +255,15 @@ export default function HomePage() {
       ? new Date(deadlineMs).toISOString()
       : new Date(Date.now() + 15 * 60 * 1000).toISOString();
 
-    const { data: rsvpRows } = await supabase
+    const { data: rsvpRows, error: rsvpErr } = await supabase
       .from('night_rsvps')
       .select('*')
       .eq('night_id', nightId);
+
+    if (rsvpErr) {
+      setRsvpErrorMessage(`Could not load RSVPs: ${rsvpErr.message}`);
+    }
+
     const currentRsvps = rsvpRows || [];
     setRsvps(currentRsvps);
 
@@ -314,6 +334,7 @@ export default function HomePage() {
   async function handleNightChange(nextNightId) {
     setSelectedNightId(nextNightId);
     setScoreMessage('');
+    setRsvpErrorMessage('');
     setForceTwoTables(false);
     setActiveVoteTable(1);
     setRsvpConfirmDialog(null);
@@ -356,14 +377,46 @@ export default function HomePage() {
   }
 
   async function handleToggleRsvp(playerId) {
-    if (!supabase || !selectedNightId || !playerId) return;
-    if (String(playerId).startsWith('local-')) return;
+    if (!playerId) return;
+    setRsvpErrorMessage('');
+
+    const existing = rsvps.find((r) => r.player_id === playerId);
+    const suggestedTable = rsvps.length % 2 === 1 ? 2 : 1;
+
+    // Optimistic local update so UI responds instantaneously
+    if (existing) {
+      setRsvps((prev) => prev.filter((r) => r.player_id !== playerId));
+      setVotes((prev) => prev.filter((v) => v.player_id !== playerId));
+    } else {
+      setRsvps((prev) => [
+        ...prev,
+        {
+          id: `temp-${playerId}`,
+          night_id: selectedNightId,
+          player_id: playerId,
+          status: 'in',
+          table_number: suggestedTable,
+        },
+      ]);
+    }
+
+    if (!supabase || !selectedNightId || String(playerId).startsWith('local-')) {
+      return;
+    }
 
     setIsTogglingRsvp(true);
     try {
-      const existing = rsvps.find((r) => r.player_id === playerId);
       if (existing) {
-        await supabase.from('night_rsvps').delete().eq('id', existing.id);
+        const { error: delErr } = await supabase
+          .from('night_rsvps')
+          .delete()
+          .eq('night_id', selectedNightId)
+          .eq('player_id', playerId);
+
+        if (delErr) {
+          setRsvpErrorMessage(`Remove failed: ${delErr.message}`);
+        }
+
         const sessionIds = [sessionsByTable[1]?.id, sessionsByTable[2]?.id].filter(
           Boolean
         );
@@ -375,16 +428,33 @@ export default function HomePage() {
             .eq('player_id', playerId);
         }
       } else {
-        const suggestedTable = rsvps.length % 2 === 1 ? 2 : 1;
-        await supabase.from('night_rsvps').upsert(
-          {
-            night_id: selectedNightId,
-            player_id: playerId,
-            status: 'in',
-            table_number: suggestedTable,
-          },
-          { onConflict: 'night_id,player_id' }
-        );
+        const { data: existingRows } = await supabase
+          .from('night_rsvps')
+          .select('id')
+          .eq('night_id', selectedNightId)
+          .eq('player_id', playerId);
+
+        if (existingRows && existingRows.length > 0) {
+          const { error: updErr } = await supabase
+            .from('night_rsvps')
+            .update({ status: 'in', table_number: suggestedTable })
+            .eq('id', existingRows[0].id);
+          if (updErr) {
+            setRsvpErrorMessage(`Update failed: ${updErr.message}`);
+          }
+        } else {
+          const { error: insErr } = await supabase
+            .from('night_rsvps')
+            .insert({
+              night_id: selectedNightId,
+              player_id: playerId,
+              status: 'in',
+              table_number: suggestedTable,
+            });
+          if (insErr) {
+            setRsvpErrorMessage(`Add failed: ${insErr.message}`);
+          }
+        }
       }
       await loadSessionAndRsvpsForNight(selectedNightId);
     } finally {
@@ -400,20 +470,30 @@ export default function HomePage() {
   }
 
   async function handleAssignPlayerTable(playerId, nextTableNum) {
-    if (!supabase || !selectedNightId || !playerId) return;
-    if (String(playerId).startsWith('local-')) return;
+    if (!playerId) return;
+    setRsvpErrorMessage('');
+
+    setRsvps((prev) =>
+      prev.map((r) =>
+        r.player_id === playerId ? { ...r, table_number: nextTableNum } : r
+      )
+    );
+
+    if (!supabase || !selectedNightId || String(playerId).startsWith('local-')) {
+      return;
+    }
 
     setIsTogglingRsvp(true);
     try {
-      await supabase.from('night_rsvps').upsert(
-        {
-          night_id: selectedNightId,
-          player_id: playerId,
-          status: 'in',
-          table_number: nextTableNum,
-        },
-        { onConflict: 'night_id,player_id' }
-      );
+      const { error } = await supabase
+        .from('night_rsvps')
+        .update({ table_number: nextTableNum })
+        .eq('night_id', selectedNightId)
+        .eq('player_id', playerId);
+
+      if (error) {
+        setRsvpErrorMessage(`Table switch failed: ${error.message}`);
+      }
       await loadSessionAndRsvpsForNight(selectedNightId);
     } finally {
       setIsTogglingRsvp(false);
@@ -702,7 +782,7 @@ export default function HomePage() {
       .map((p) => p.id)
   );
 
-  // Aggregated game slate pulled from the synced spreadsheets of all opted-in players
+  // Aggregated game list pulled from the spreadsheets of all opted-in players
   const eligibleGames = games.filter((g) => optedInPlayerIds.has(g.player_id));
   const table1Games = games.filter((g) => table1PlayerIds.has(g.player_id));
   const table2Games = games.filter((g) => table2PlayerIds.has(g.player_id));
@@ -759,7 +839,7 @@ export default function HomePage() {
       {/* Add / Remove Player Confirmation Modal */}
       {rsvpConfirmDialog && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 px-4"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 px-4"
           role="dialog"
           aria-modal="true"
           aria-labelledby="rsvp-confirm-title"
@@ -790,8 +870,7 @@ export default function HomePage() {
                 <button
                   type="button"
                   onClick={handleConfirmRsvpDialog}
-                  disabled={isTogglingRsvp}
-                  className={`ma-pill rounded-xl px-5 py-2 text-sm font-extrabold uppercase tracking-wide ${
+                  className={`ma-pill rounded-xl px-6 py-2 text-sm font-extrabold uppercase tracking-wide ${
                     rsvpConfirmDialog.action === 'add'
                       ? 'bg-[#15803d] text-white hover:bg-green-700'
                       : 'bg-red-600 text-white hover:bg-red-700'
@@ -802,7 +881,7 @@ export default function HomePage() {
                 <button
                   type="button"
                   onClick={() => setRsvpConfirmDialog(null)}
-                  className="ma-pill rounded-xl bg-white px-5 py-2 text-sm font-extrabold uppercase tracking-wide text-zinc-900 hover:bg-zinc-100"
+                  className="ma-pill rounded-xl bg-white px-6 py-2 text-sm font-extrabold uppercase tracking-wide text-zinc-900 hover:bg-zinc-100"
                 >
                   No
                 </button>
@@ -1224,13 +1303,17 @@ export default function HomePage() {
                 </div>
               </div>
 
+              {rsvpErrorMessage && (
+                <p className="rounded-xl border-2 border-red-600 bg-red-50 px-3 py-2 text-xs font-bold text-red-700">
+                  {rsvpErrorMessage}
+                </p>
+              )}
+
               {/* Dedicated "In" section with pills and "x" removal affordance */}
               <div className="space-y-2">
-                <div className="flex items-center justify-between">
-                  <h3 className="text-xs font-extrabold uppercase tracking-wide text-zinc-800">
-                    In ({optedInPlayers.length})
-                  </h3>
-                </div>
+                <h3 className="text-xs font-extrabold uppercase tracking-wide text-zinc-800">
+                  In ({optedInPlayers.length})
+                </h3>
 
                 {optedInPlayers.length === 0 ? (
                   <p className="rounded-xl border-2 border-dashed border-black/40 bg-white/70 px-4 py-3 text-sm font-semibold text-zinc-700">
@@ -1283,7 +1366,6 @@ export default function HomePage() {
                                   player,
                                 })
                               }
-                              disabled={isTogglingRsvp}
                               aria-label={`Remove ${player.name} from ${activeNightFormatted} game`}
                               title={`Remove ${player.name}`}
                               className="ml-0.5 inline-flex h-5 w-5 items-center justify-center rounded-full bg-black/25 text-xs font-extrabold text-white hover:bg-red-600"
@@ -1315,8 +1397,7 @@ export default function HomePage() {
                             player,
                           })
                         }
-                        disabled={isTogglingRsvp}
-                        className="rounded-full border-2 border-dashed border-black/50 bg-white px-3 py-1 text-xs font-bold text-zinc-700 hover:border-black hover:bg-amber-50 hover:text-black disabled:opacity-50"
+                        className="rounded-full border-2 border-dashed border-black/50 bg-white px-3 py-1 text-xs font-bold text-zinc-700 hover:border-black hover:bg-amber-50 hover:text-black"
                       >
                         + {player.name}
                       </button>
