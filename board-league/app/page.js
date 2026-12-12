@@ -25,6 +25,34 @@ const supabase =
     ? createClient(supabaseUrl, supabaseAnonKey)
     : null;
 
+// Returns YYYY-MM-DD in local time for today if Thursday, otherwise the upcoming Thursday.
+function getUpcomingThursdayISO(baseDate = new Date()) {
+  const d = new Date(
+    baseDate.getFullYear(),
+    baseDate.getMonth(),
+    baseDate.getDate()
+  );
+  const day = d.getDay(); // 0 = Sun ... 4 = Thu ... 6 = Sat
+  const daysUntilThursday = (4 - day + 7) % 7;
+  d.setDate(d.getDate() + daysUntilThursday);
+  const yyyy = d.getFullYear();
+  const mm = String(d.getMonth() + 1).padStart(2, '0');
+  const dd = String(d.getDate()).padStart(2, '0');
+  return `${yyyy}-${mm}-${dd}`;
+}
+
+function formatNightDate(isoDate) {
+  if (!isoDate) return '';
+  const [y, m, d] = isoDate.split('-').map(Number);
+  const dt = new Date(y, (m || 1) - 1, d || 1);
+  return dt.toLocaleDateString('en-US', {
+    weekday: 'short',
+    month: 'short',
+    day: 'numeric',
+    year: 'numeric',
+  });
+}
+
 export default function HomePage() {
   const [activeTab, setActiveTab] = useState('choose');
   const [user, setUser] = useState(null);
@@ -34,10 +62,20 @@ export default function HomePage() {
   const [statusMessage, setStatusMessage] = useState('');
   const [isSyncing, setIsSyncing] = useState(false);
   const [games, setGames] = useState([]);
+
+  // Date / Night state
+  const [nights, setNights] = useState([]);
+  const [selectedNightId, setSelectedNightId] = useState('');
+  const [customDateInput, setCustomDateInput] = useState('');
+  const [showAddDate, setShowAddDate] = useState(false);
+
+  // Voting state for the selected night
   const [session, setSession] = useState(null);
   const [votes, setVotes] = useState([]);
 
-  // Podium logger state (Scores tab)
+  // Scores & Match Results state
+  const [results, setResults] = useState([]);
+  const [tableLabel, setTableLabel] = useState('Table 1');
   const [scoredGameName, setScoredGameName] = useState('');
   const [firstPlaceId, setFirstPlaceId] = useState('');
   const [secondPlaceId, setSecondPlaceId] = useState('');
@@ -45,9 +83,46 @@ export default function HomePage() {
   const [scoreMessage, setScoreMessage] = useState('');
   const [isSavingScores, setIsSavingScores] = useState(false);
 
-  async function loadBoardData(preferredPlayerId) {
+  async function ensureUpcomingThursdayAndLoad(preferredNightId, preferredPlayerId) {
     if (!supabase) return;
 
+    const upcomingThu = getUpcomingThursdayISO();
+
+    // Ensure the upcoming Thursday exists in game_nights
+    let { data: existingNights } = await supabase
+      .from('game_nights')
+      .select('*')
+      .order('night_date', { ascending: false });
+
+    let nightRows = existingNights || [];
+    if (!nightRows.some((n) => n.night_date === upcomingThu)) {
+      const { data: insertedNight } = await supabase
+        .from('game_nights')
+        .insert({ night_date: upcomingThu, label: 'Thursday Night' })
+        .select('*')
+        .single();
+
+      if (insertedNight) {
+        nightRows = [insertedNight, ...nightRows].sort((a, b) =>
+          b.night_date.localeCompare(a.night_date)
+        );
+      }
+    }
+
+    setNights(nightRows);
+
+    const upcomingNightObj = nightRows.find((n) => n.night_date === upcomingThu);
+    const activeNightId =
+      preferredNightId ||
+      selectedNightId ||
+      upcomingNightObj?.id ||
+      (nightRows[0] ? nightRows[0].id : '');
+
+    if (activeNightId) {
+      setSelectedNightId(activeNightId);
+    }
+
+    // Load players
     const { data: playerRows, error: playerErr } = await supabase
       .from('players')
       .select('*')
@@ -61,31 +136,63 @@ export default function HomePage() {
       setPlayers(DEFAULT_PLAYERS);
     }
 
-    const chosenId =
+    const chosenPlayerId =
       preferredPlayerId ||
       selectedPlayerId ||
       (activePlayers[0] ? activePlayers[0].id : '');
 
-    if (chosenId) {
-      setSelectedPlayerId(chosenId);
-      const matched = activePlayers.find((p) => p.id === chosenId);
+    if (chosenPlayerId) {
+      setSelectedPlayerId(chosenPlayerId);
+      const matched = activePlayers.find((p) => p.id === chosenPlayerId);
       setSheetInput(matched?.sheet_url || '');
     }
 
+    // Load games
     const { data: gameRows } = await supabase
       .from('games')
       .select('*')
       .order('name', { ascending: true });
-
     setGames(gameRows || []);
+
+    // Load all match results across the season
+    const { data: resultRows } = await supabase
+      .from('match_results')
+      .select('*')
+      .order('created_at', { ascending: true });
+    setResults(resultRows || []);
+
+    // Load or auto-create the voting session for activeNightId
+    if (activeNightId) {
+      await loadSessionForNight(activeNightId);
+    }
+  }
+
+  async function loadSessionForNight(nightId) {
+    if (!supabase || !nightId) return;
 
     const { data: sessionRows } = await supabase
       .from('game_sessions')
       .select('*')
+      .eq('night_id', nightId)
       .order('created_at', { ascending: false })
       .limit(1);
 
-    const currentSession = sessionRows && sessionRows[0] ? sessionRows[0] : null;
+    let currentSession = sessionRows && sessionRows[0] ? sessionRows[0] : null;
+
+    if (!currentSession) {
+      const closesAt = new Date(Date.now() + 15 * 60 * 1000).toISOString();
+      const { data: createdSession } = await supabase
+        .from('game_sessions')
+        .insert({
+          night_id: nightId,
+          status: 'open',
+          closes_at: closesAt,
+        })
+        .select('*')
+        .single();
+      currentSession = createdSession || null;
+    }
+
     setSession(currentSession);
 
     if (currentSession) {
@@ -100,7 +207,7 @@ export default function HomePage() {
   }
 
   useEffect(() => {
-    loadBoardData();
+    ensureUpcomingThursdayAndLoad();
 
     if (!supabase) return;
     supabase.auth.getUser().then(({ data }) => {
@@ -117,6 +224,43 @@ export default function HomePage() {
       authListener?.subscription?.unsubscribe();
     };
   }, []);
+
+  async function handleNightChange(nextNightId) {
+    setSelectedNightId(nextNightId);
+    setScoreMessage('');
+    const nightGamesCount = results.filter((r) => r.night_id === nextNightId).length;
+    setTableLabel(`Table ${nightGamesCount + 1}`);
+    await loadSessionForNight(nextNightId);
+  }
+
+  async function handleAddCustomNight(e) {
+    e.preventDefault();
+    if (!supabase || !customDateInput) return;
+
+    const existing = nights.find((n) => n.night_date === customDateInput);
+    if (existing) {
+      setShowAddDate(false);
+      setCustomDateInput('');
+      await handleNightChange(existing.id);
+      return;
+    }
+
+    const { data: created, error } = await supabase
+      .from('game_nights')
+      .insert({ night_date: customDateInput, label: 'Game Night' })
+      .select('*')
+      .single();
+
+    if (!error && created) {
+      const updated = [created, ...nights].sort((a, b) =>
+        b.night_date.localeCompare(a.night_date)
+      );
+      setNights(updated);
+      setShowAddDate(false);
+      setCustomDateInput('');
+      await handleNightChange(created.id);
+    }
+  }
 
   async function handleSignIn() {
     if (!supabase) return;
@@ -166,7 +310,7 @@ export default function HomePage() {
 
       if (!trimmedUrl) {
         setStatusMessage('Cleared sheet URL.');
-        await loadBoardData(selectedPlayerId);
+        await ensureUpcomingThursdayAndLoad(selectedNightId, selectedPlayerId);
         return;
       }
 
@@ -191,7 +335,7 @@ export default function HomePage() {
       setStatusMessage(
         `Synced ${data?.synced ?? 0} game${data?.synced === 1 ? '' : 's'}.`
       );
-      await loadBoardData(selectedPlayerId);
+      await ensureUpcomingThursdayAndLoad(selectedNightId, selectedPlayerId);
     } catch (err) {
       setStatusMessage(err?.message || 'Error syncing sheet.');
     } finally {
@@ -205,20 +349,21 @@ export default function HomePage() {
       setScoreMessage('Supabase is not configured.');
       return;
     }
+    if (!selectedNightId) {
+      setScoreMessage('Select a game night date first.');
+      return;
+    }
+    if (!scoredGameName.trim()) {
+      setScoreMessage('Enter or pick the game played.');
+      return;
+    }
 
-    const picks = [
-      { playerId: firstPlaceId, pts: 7, place: '1st' },
-      { playerId: secondPlaceId, pts: 5, place: '2nd' },
-      { playerId: thirdPlaceId, pts: 3, place: '3rd' },
-    ].filter((entry) => entry.playerId);
-
+    const picks = [firstPlaceId, secondPlaceId, thirdPlaceId].filter(Boolean);
     if (picks.length === 0) {
       setScoreMessage('Select at least a 1st place finisher.');
       return;
     }
-
-    const uniqueIds = new Set(picks.map((p) => p.playerId));
-    if (uniqueIds.size !== picks.length) {
+    if (new Set(picks).size !== picks.length) {
       setScoreMessage('Each podium spot must be a different player.');
       return;
     }
@@ -227,47 +372,98 @@ export default function HomePage() {
     setScoreMessage('');
 
     try {
-      for (const entry of picks) {
-        const current = players.find((p) => p.id === entry.playerId);
-        if (!current || String(current.id).startsWith('local-')) continue;
+      const { error } = await supabase.from('match_results').insert({
+        night_id: selectedNightId,
+        table_label: tableLabel.trim() || null,
+        game_name: scoredGameName.trim(),
+        first_player_id: firstPlaceId || null,
+        second_player_id: secondPlaceId || null,
+        third_player_id: thirdPlaceId || null,
+      });
 
-        const nextPoints = (current.points || 0) + entry.pts;
-        const { error } = await supabase
-          .from('players')
-          .update({ points: nextPoints })
-          .eq('id', current.id);
-
-        if (error) {
-          setScoreMessage(error.message);
-          return;
-        }
+      if (error) {
+        setScoreMessage(error.message);
+        return;
       }
 
-      const summary = picks
-        .map((entry) => {
-          const p = players.find((pl) => pl.id === entry.playerId);
-          return `${entry.place}: ${p?.name || 'Player'} (+${entry.pts})`;
-        })
-        .join(' · ');
+      const nightCount =
+        results.filter((r) => r.night_id === selectedNightId).length + 1;
 
       setScoreMessage(
-        `Logged${scoredGameName.trim() ? ` ${scoredGameName.trim()}` : ''} — ${summary}`
+        `Saved ${tableLabel.trim() ? `${tableLabel.trim()} · ` : ''}${scoredGameName.trim()}.`
       );
       setScoredGameName('');
       setFirstPlaceId('');
       setSecondPlaceId('');
       setThirdPlaceId('');
-      await loadBoardData(selectedPlayerId);
+      setTableLabel(`Table ${nightCount + 1}`);
+      await ensureUpcomingThursdayAndLoad(selectedNightId, selectedPlayerId);
     } finally {
       setIsSavingScores(false);
     }
   }
 
+  async function handleDeleteResult(resultId) {
+    if (!supabase) return;
+    const { error } = await supabase
+      .from('match_results')
+      .delete()
+      .eq('id', resultId);
+    if (!error) {
+      await ensureUpcomingThursdayAndLoad(selectedNightId, selectedPlayerId);
+    }
+  }
+
+  // Compute live 7/5/3 standings directly from match_results
+  const pointsByPlayer = new Map();
+  const winsByPlayer = new Map();
+  for (const r of results) {
+    if (r.first_player_id) {
+      pointsByPlayer.set(
+        r.first_player_id,
+        (pointsByPlayer.get(r.first_player_id) || 0) + 7
+      );
+      winsByPlayer.set(
+        r.first_player_id,
+        (winsByPlayer.get(r.first_player_id) || 0) + 1
+      );
+    }
+    if (r.second_player_id) {
+      pointsByPlayer.set(
+        r.second_player_id,
+        (pointsByPlayer.get(r.second_player_id) || 0) + 5
+      );
+    }
+    if (r.third_player_id) {
+      pointsByPlayer.set(
+        r.third_player_id,
+        (pointsByPlayer.get(r.third_player_id) || 0) + 3
+      );
+    }
+  }
+
+  const standings = players
+    .map((p) => ({
+      ...p,
+      seasonPoints: pointsByPlayer.get(p.id) || 0,
+      seasonWins: winsByPlayer.get(p.id) || 0,
+    }))
+    .sort(
+      (a, b) =>
+        b.seasonPoints - a.seasonPoints ||
+        b.seasonWins - a.seasonWins ||
+        a.name.localeCompare(b.name)
+    );
+
+  const playerMap = new Map(players.map((p) => [p.id, p]));
   const activePlayer = players.find((p) => p.id === selectedPlayerId) || null;
-  const standings = [...players].sort(
-    (a, b) => (b.points || 0) - (a.points || 0) || a.name.localeCompare(b.name)
-  );
+  const activeNight = nights.find((n) => n.id === selectedNightId) || null;
+  const upcomingThu = getUpcomingThursdayISO();
   const uniqueGameTitles = [...new Set(games.map((g) => g.name))].sort();
+
+  const selectedNightResults = results.filter(
+    (r) => r.night_id === selectedNightId
+  );
 
   return (
     <main className="mx-auto max-w-4xl space-y-6 p-6">
@@ -303,30 +499,87 @@ export default function HomePage() {
         </div>
       </header>
 
-      <nav className="flex gap-2 border-b pb-3" aria-label="Main views">
-        <button
-          type="button"
-          onClick={() => setActiveTab('choose')}
-          className={`rounded-lg px-4 py-2 text-sm font-medium transition ${
-            activeTab === 'choose'
-              ? 'bg-black text-white'
-              : 'border border-gray-300 bg-white text-gray-800 hover:bg-gray-50'
-          }`}
+      {/* Top Nav + Shared Game Night Date Bar */}
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b pb-3">
+        <nav className="flex gap-2" aria-label="Main views">
+          <button
+            type="button"
+            onClick={() => setActiveTab('choose')}
+            className={`rounded-lg px-4 py-2 text-sm font-medium transition ${
+              activeTab === 'choose'
+                ? 'bg-black text-white'
+                : 'border border-gray-300 bg-white text-gray-800 hover:bg-gray-50'
+            }`}
+          >
+            Choose Game
+          </button>
+          <button
+            type="button"
+            onClick={() => setActiveTab('scores')}
+            className={`rounded-lg px-4 py-2 text-sm font-medium transition ${
+              activeTab === 'scores'
+                ? 'bg-black text-white'
+                : 'border border-gray-300 bg-white text-gray-800 hover:bg-gray-50'
+            }`}
+          >
+            Scores
+          </button>
+        </nav>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <label htmlFor="night-date-select" className="text-xs font-medium text-gray-600">
+            Game Night:
+          </label>
+          <select
+            id="night-date-select"
+            name="nightId"
+            value={selectedNightId}
+            onChange={(e) => handleNightChange(e.target.value)}
+            className="rounded-lg border border-gray-300 bg-white px-3 py-1.5 text-sm font-medium"
+          >
+            {nights.map((n) => (
+              <option key={n.id} value={n.id}>
+                {formatNightDate(n.night_date)}
+                {n.night_date === upcomingThu ? ' (Upcoming Thu)' : ''}
+              </option>
+            ))}
+          </select>
+
+          <button
+            type="button"
+            onClick={() => setShowAddDate((prev) => !prev)}
+            className="rounded-lg border border-gray-300 px-2.5 py-1.5 text-xs font-medium hover:bg-gray-50"
+          >
+            {showAddDate ? 'Cancel' : '+ Date'}
+          </button>
+        </div>
+      </div>
+
+      {showAddDate && (
+        <form
+          onSubmit={handleAddCustomNight}
+          className="flex flex-wrap items-center gap-2 rounded-xl border bg-gray-50 p-3"
         >
-          Choose Game
-        </button>
-        <button
-          type="button"
-          onClick={() => setActiveTab('scores')}
-          className={`rounded-lg px-4 py-2 text-sm font-medium transition ${
-            activeTab === 'scores'
-              ? 'bg-black text-white'
-              : 'border border-gray-300 bg-white text-gray-800 hover:bg-gray-50'
-          }`}
-        >
-          Scores
-        </button>
-      </nav>
+          <label htmlFor="custom-night-date" className="text-xs font-medium text-gray-700">
+            Add another date:
+          </label>
+          <input
+            id="custom-night-date"
+            name="customNightDate"
+            type="date"
+            value={customDateInput}
+            onChange={(e) => setCustomDateInput(e.target.value)}
+            required
+            className="rounded-lg border border-gray-300 bg-white px-3 py-1.5 text-sm"
+          />
+          <button
+            type="submit"
+            className="rounded-lg bg-black px-3 py-1.5 text-xs font-medium text-white hover:bg-gray-800"
+          >
+            Save Date
+          </button>
+        </form>
+      )}
 
       {activeTab === 'choose' ? (
         <>
@@ -395,43 +648,76 @@ export default function HomePage() {
             session={session}
             votes={votes}
             selectedPlayerId={selectedPlayerId}
+            nightId={selectedNightId}
+            nightLabel={activeNight ? formatNightDate(activeNight.night_date) : ''}
             userId={user?.id || null}
-            onRefresh={() => loadBoardData(selectedPlayerId)}
+            onRefresh={() =>
+              ensureUpcomingThursdayAndLoad(selectedNightId, selectedPlayerId)
+            }
           />
         </>
       ) : (
         <>
           <section className="space-y-4 rounded-xl border p-5">
-            <div>
-              <h2 className="text-lg font-semibold">Log Table Podium (7 / 5 / 3)</h2>
-              <p className="text-sm text-gray-600">
-                Award 7 pts for 1st, 5 pts for 2nd, and 3 pts for 3rd.
-              </p>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h2 className="text-lg font-semibold">
+                  Log Table Results —{' '}
+                  {activeNight ? formatNightDate(activeNight.night_date) : 'Select Date'}
+                </h2>
+                <p className="text-sm text-gray-600">
+                  Log 2+ tables or games for the same night (1st: 7 pts · 2nd: 5 pts · 3rd: 3 pts).
+                </p>
+              </div>
+              <span className="rounded-full bg-gray-100 px-3 py-1 text-xs font-medium text-gray-800">
+                {selectedNightResults.length} game
+                {selectedNightResults.length === 1 ? '' : 's'} logged this night
+              </span>
             </div>
 
             <form onSubmit={handleLogPodium} className="space-y-3">
-              <div>
-                <label
-                  htmlFor="scored-game-name"
-                  className="mb-1 block text-xs font-medium text-gray-700"
-                >
-                  Game Played (optional)
-                </label>
-                <input
-                  id="scored-game-name"
-                  name="scoredGameName"
-                  list="synced-games-list"
-                  type="text"
-                  value={scoredGameName}
-                  onChange={(e) => setScoredGameName(e.target.value)}
-                  placeholder="Pick from synced games or type any title..."
-                  className="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm"
-                />
-                <datalist id="synced-games-list">
-                  {uniqueGameTitles.map((title) => (
-                    <option key={title} value={title} />
-                  ))}
-                </datalist>
+              <div className="grid gap-3 sm:grid-cols-3">
+                <div>
+                  <label
+                    htmlFor="table-label-input"
+                    className="mb-1 block text-xs font-medium text-gray-700"
+                  >
+                    Table / Split
+                  </label>
+                  <input
+                    id="table-label-input"
+                    name="tableLabel"
+                    type="text"
+                    value={tableLabel}
+                    onChange={(e) => setTableLabel(e.target.value)}
+                    placeholder="Table 1"
+                    className="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm"
+                  />
+                </div>
+
+                <div className="sm:col-span-2">
+                  <label
+                    htmlFor="scored-game-name"
+                    className="mb-1 block text-xs font-medium text-gray-700"
+                  >
+                    Game Played
+                  </label>
+                  <input
+                    id="scored-game-name"
+                    name="scoredGameName"
+                    list="synced-games-list"
+                    type="text"
+                    value={scoredGameName}
+                    onChange={(e) => setScoredGameName(e.target.value)}
+                    placeholder="Pick from synced games or type any title..."
+                    className="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm"
+                  />
+                  <datalist id="synced-games-list">
+                    {uniqueGameTitles.map((title) => (
+                      <option key={title} value={title} />
+                    ))}
+                  </datalist>
+                </div>
               </div>
 
               <div className="grid gap-3 sm:grid-cols-3">
@@ -510,12 +796,53 @@ export default function HomePage() {
                 disabled={isSavingScores}
                 className="rounded-lg bg-black px-4 py-2 text-sm font-medium text-white hover:bg-gray-800 disabled:opacity-50"
               >
-                {isSavingScores ? 'Saving...' : 'Award Points'}
+                {isSavingScores ? 'Saving...' : 'Save Table Scores'}
               </button>
             </form>
 
             {scoreMessage && (
               <p className="text-sm text-gray-700">{scoreMessage}</p>
+            )}
+
+            {/* Logged tables/games for the currently selected date */}
+            {selectedNightResults.length > 0 && (
+              <div className="space-y-2 border-t pt-4">
+                <h3 className="text-xs font-semibold uppercase tracking-wide text-gray-500">
+                  Logged on {activeNight ? formatNightDate(activeNight.night_date) : 'This Night'}
+                </h3>
+                <div className="space-y-2">
+                  {selectedNightResults.map((res) => {
+                    const p1 = playerMap.get(res.first_player_id)?.name;
+                    const p2 = playerMap.get(res.second_player_id)?.name;
+                    const p3 = playerMap.get(res.third_player_id)?.name;
+                    return (
+                      <div
+                        key={res.id}
+                        className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-gray-50 px-3 py-2 text-sm"
+                      >
+                        <div>
+                          <span className="font-semibold">
+                            {res.table_label ? `${res.table_label}: ` : ''}
+                            {res.game_name}
+                          </span>
+                          <span className="ml-2 text-xs text-gray-600">
+                            {p1 ? `1st ${p1} (7)` : ''}
+                            {p2 ? ` · 2nd ${p2} (5)` : ''}
+                            {p3 ? ` · 3rd ${p3} (3)` : ''}
+                          </span>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => handleDeleteResult(res.id)}
+                          className="text-xs text-red-600 hover:underline"
+                        >
+                          Delete
+                        </button>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
             )}
           </section>
 
@@ -532,12 +859,71 @@ export default function HomePage() {
                   <div className="flex items-center gap-3">
                     <span className="text-gray-400">#{index + 1}</span>
                     <span className="font-medium">{player.name}</span>
+                    {player.seasonWins > 0 && (
+                      <span className="rounded-full bg-gray-100 px-2 py-0.5 text-xs text-gray-600">
+                        {player.seasonWins}W
+                      </span>
+                    )}
                   </div>
-                  <span className="font-semibold">{player.points || 0} pts</span>
+                  <span className="font-semibold">{player.seasonPoints} pts</span>
                 </div>
               ))}
             </div>
           </section>
+
+          {/* Full Season Night-by-Night Log */}
+          {results.length > 0 && (
+            <section className="space-y-3 rounded-xl border p-5">
+              <h2 className="text-lg font-semibold">All Logged Nights</h2>
+              <div className="space-y-3">
+                {nights
+                  .filter((n) => results.some((r) => r.night_id === n.id))
+                  .map((night) => {
+                    const nightGames = results.filter(
+                      (r) => r.night_id === night.id
+                    );
+                    return (
+                      <div key={night.id} className="rounded-lg border p-3">
+                        <div className="mb-2 text-sm font-semibold">
+                          {formatNightDate(night.night_date)}
+                        </div>
+                        <div className="space-y-1">
+                          {nightGames.map((res) => {
+                            const p1 = playerMap.get(res.first_player_id)?.name;
+                            const p2 = playerMap.get(res.second_player_id)?.name;
+                            const p3 = playerMap.get(res.third_player_id)?.name;
+                            return (
+                              <div
+                                key={res.id}
+                                className="flex flex-wrap items-center justify-between text-xs text-gray-700"
+                              >
+                                <span>
+                                  <strong>
+                                    {res.table_label ? `${res.table_label} · ` : ''}
+                                    {res.game_name}
+                                  </strong>
+                                  {' — '}
+                                  {p1 ? `1st ${p1}` : ''}
+                                  {p2 ? `, 2nd ${p2}` : ''}
+                                  {p3 ? `, 3rd ${p3}` : ''}
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={() => handleDeleteResult(res.id)}
+                                  className="text-red-600 hover:underline"
+                                >
+                                  Delete
+                                </button>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    );
+                  })}
+              </div>
+            </section>
+          )}
         </>
       )}
     </main>
