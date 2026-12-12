@@ -51,6 +51,7 @@ function getLockDeadlineMs(isoDate) {
   if (!isoDate) return null;
   const [y, m, d] = isoDate.split('-').map(Number);
   if (!y || !m || !d) return null;
+  // 5:00 PM (17:00:00) local time on that game night date
   return new Date(y, m - 1, d, 17, 0, 0, 0).getTime();
 }
 
@@ -99,12 +100,16 @@ export default function HomePage() {
   const [copiedPrompt, setCopiedPrompt] = useState(false);
   const [nowMs, setNowMs] = useState(null);
 
+  // Voting, RSVP & multi-table state for the selected night
   const [sessionsByTable, setSessionsByTable] = useState({ 1: null, 2: null });
   const [votes, setVotes] = useState([]);
   const [rsvps, setRsvps] = useState([]);
   const [isTogglingRsvp, setIsTogglingRsvp] = useState(false);
   const [forceTwoTables, setForceTwoTables] = useState(false);
   const [activeVoteTable, setActiveVoteTable] = useState(1);
+
+  // Confirmation modal state: { action: 'add' | 'remove', player: { id, name } }
+  const [rsvpConfirmDialog, setRsvpConfirmDialog] = useState(null);
 
   const [results, setResults] = useState([]);
   const [tableLabel, setTableLabel] = useState('Table 1');
@@ -311,6 +316,7 @@ export default function HomePage() {
     setScoreMessage('');
     setForceTwoTables(false);
     setActiveVoteTable(1);
+    setRsvpConfirmDialog(null);
     const nightGamesCount = results.filter((r) => r.night_id === nextNightId).length;
     setTableLabel(`Table ${nightGamesCount + 1}`);
     await loadSessionAndRsvpsForNight(nextNightId);
@@ -384,6 +390,13 @@ export default function HomePage() {
     } finally {
       setIsTogglingRsvp(false);
     }
+  }
+
+  async function handleConfirmRsvpDialog() {
+    if (!rsvpConfirmDialog?.player) return;
+    const targetPlayerId = rsvpConfirmDialog.player.id;
+    setRsvpConfirmDialog(null);
+    await handleToggleRsvp(targetPlayerId);
   }
 
   async function handleAssignPlayerTable(playerId, nextTableNum) {
@@ -689,6 +702,7 @@ export default function HomePage() {
       .map((p) => p.id)
   );
 
+  // Aggregated game slate pulled from the synced spreadsheets of all opted-in players
   const eligibleGames = games.filter((g) => optedInPlayerIds.has(g.player_id));
   const table1Games = games.filter((g) => table1PlayerIds.has(g.player_id));
   const table2Games = games.filter((g) => table2PlayerIds.has(g.player_id));
@@ -736,8 +750,68 @@ export default function HomePage() {
     }))
     .filter((group) => group.entries.length > 0);
 
+  const activeNightFormatted = activeNight
+    ? formatNightDate(activeNight.night_date)
+    : 'this';
+
   return (
     <main className="mx-auto max-w-3xl space-y-6 px-4 py-8 sm:px-6">
+      {/* Add / Remove Player Confirmation Modal */}
+      {rsvpConfirmDialog && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 px-4"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="rsvp-confirm-title"
+          onClick={() => setRsvpConfirmDialog(null)}
+        >
+          <div
+            className="ma-card w-full max-w-sm"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="ma-card-inner space-y-4 text-center">
+              <h3
+                id="rsvp-confirm-title"
+                className="ma-title text-lg font-bold tracking-wide text-zinc-950"
+                style={{ textShadow: 'none' }}
+              >
+                {rsvpConfirmDialog.action === 'add'
+                  ? `Add ${rsvpConfirmDialog.player.name} to ${activeNightFormatted} game?`
+                  : `Remove ${rsvpConfirmDialog.player.name} from ${activeNightFormatted} game?`}
+              </h3>
+              <p className="text-xs font-semibold text-zinc-700">
+                {rsvpConfirmDialog.action === 'add'
+                  ? `Their synced spreadsheet games (${
+                      gameCountByPlayer.get(rsvpConfirmDialog.player.id) || 0
+                    }) will be added to the aggregated ballot.`
+                  : 'Their games and any unrevealed ballot for this date will be removed.'}
+              </p>
+              <div className="flex justify-center gap-3 pt-1">
+                <button
+                  type="button"
+                  onClick={handleConfirmRsvpDialog}
+                  disabled={isTogglingRsvp}
+                  className={`ma-pill rounded-xl px-5 py-2 text-sm font-extrabold uppercase tracking-wide ${
+                    rsvpConfirmDialog.action === 'add'
+                      ? 'bg-[#15803d] text-white hover:bg-green-700'
+                      : 'bg-red-600 text-white hover:bg-red-700'
+                  }`}
+                >
+                  Yes
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setRsvpConfirmDialog(null)}
+                  className="ma-pill rounded-xl bg-white px-5 py-2 text-sm font-extrabold uppercase tracking-wide text-zinc-900 hover:bg-zinc-100"
+                >
+                  No
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
       <header className="flex flex-wrap items-center justify-between gap-4">
         <div>
           <h1
@@ -891,6 +965,7 @@ export default function HomePage() {
         </section>
       )}
 
+      {/* Navigation Tabs & Game Night Selector */}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <nav className="flex gap-2.5" aria-label="Main views">
           <button
@@ -949,6 +1024,7 @@ export default function HomePage() {
         </div>
       </div>
 
+      {/* Live Countdown Clock to 5:00 PM Thursday */}
       {activeNight && (
         <div
           className={`ma-pill flex flex-wrap items-center justify-between gap-2 rounded-2xl px-4 py-3 ${
@@ -1123,7 +1199,12 @@ export default function HomePage() {
                   {activePlayer && (
                     <button
                       type="button"
-                      onClick={() => handleToggleRsvp(activePlayer.id)}
+                      onClick={() =>
+                        setRsvpConfirmDialog({
+                          action: activePlayerIsOptedIn ? 'remove' : 'add',
+                          player: activePlayer,
+                        })
+                      }
                       disabled={isTogglingRsvp || isNightLocked}
                       className={`ma-pill rounded-xl px-4 py-2 text-sm font-extrabold disabled:opacity-50 ${
                         activePlayerIsOptedIn
@@ -1136,50 +1217,42 @@ export default function HomePage() {
                           ? `✓ ${activePlayer.name} Locked In`
                           : 'Roster Locked (5:00 PM)'
                         : activePlayerIsOptedIn
-                          ? `✓ ${activePlayer.name} is In (Opt Out)`
+                          ? `✓ ${activePlayer.name} is In`
                           : `Opt In as ${activePlayer.name}`}
                     </button>
                   )}
                 </div>
               </div>
 
-              {optedInPlayers.length === 0 ? (
-                <p className="rounded-xl border-2 border-dashed border-black/40 bg-white/70 px-4 py-3 text-sm font-semibold text-zinc-700">
-                  Nobody has opted in yet. Opt in above before 5:00 PM Thursday
-                  to add your shelf to the ballot.
-                </p>
-              ) : (
-                <div className="grid gap-2.5 sm:grid-cols-2">
-                  {optedInPlayers.map((player) => {
-                    const hasVoted = votedPlayerIds.has(player.id);
-                    const shelfCount = gameCountByPlayer.get(player.id) || 0;
-                    const assignedTable = rsvpTableByPlayer.get(player.id) || 1;
-                    return (
-                      <div
-                        key={player.id}
-                        className="flex items-center justify-between gap-2 rounded-xl border-2 border-black bg-white px-3.5 py-2.5 text-sm shadow-[0_2px_0_#111]"
-                      >
-                        <div className="flex min-w-0 items-center gap-2">
-                          <span className="truncate font-extrabold text-zinc-900">
-                            {player.name}
-                          </span>
-                          <span className="shrink-0 text-xs font-semibold text-zinc-500">
-                            ({shelfCount}g)
-                          </span>
-                          {!isNightLocked && (
-                            <button
-                              type="button"
-                              onClick={() => handleToggleRsvp(player.id)}
-                              disabled={isTogglingRsvp}
-                              className="shrink-0 text-xs font-bold text-zinc-400 hover:text-red-600"
-                              title={`Opt ${player.name} out`}
-                            >
-                              &times;
-                            </button>
-                          )}
-                        </div>
+              {/* Dedicated "In" section with pills and "x" removal affordance */}
+              <div className="space-y-2">
+                <div className="flex items-center justify-between">
+                  <h3 className="text-xs font-extrabold uppercase tracking-wide text-zinc-800">
+                    In ({optedInPlayers.length})
+                  </h3>
+                </div>
 
-                        <div className="flex shrink-0 items-center gap-1.5">
+                {optedInPlayers.length === 0 ? (
+                  <p className="rounded-xl border-2 border-dashed border-black/40 bg-white/70 px-4 py-3 text-sm font-semibold text-zinc-700">
+                    Nobody is in yet. Click a name below before 5:00 PM Thursday
+                    to add them and pull their games into the slate.
+                  </p>
+                ) : (
+                  <div className="flex flex-wrap gap-2">
+                    {optedInPlayers.map((player) => {
+                      const hasVoted = votedPlayerIds.has(player.id);
+                      const shelfCount = gameCountByPlayer.get(player.id) || 0;
+                      const assignedTable = rsvpTableByPlayer.get(player.id) || 1;
+                      return (
+                        <div
+                          key={player.id}
+                          className="ma-pill inline-flex items-center gap-2 rounded-full bg-[#15803d] px-3.5 py-1.5 text-sm font-bold text-white"
+                        >
+                          <span>{player.name}</span>
+                          <span className="text-xs font-semibold text-emerald-100">
+                            ({shelfCount}g{hasVoted ? ' · ✓' : ''})
+                          </span>
+
                           {isTwoTableMode && (
                             <button
                               type="button"
@@ -1190,48 +1263,58 @@ export default function HomePage() {
                                 )
                               }
                               disabled={isTogglingRsvp || isNightLocked}
-                              className={`rounded-md border border-black px-2 py-0.5 text-[11px] font-extrabold disabled:opacity-70 ${
+                              className={`rounded-full border border-black px-2 py-0.5 text-[10px] font-extrabold ${
                                 assignedTable === 2
                                   ? 'bg-[#e0f2fe] text-sky-950'
-                                  : 'bg-[#faf6ec] text-zinc-900'
+                                  : 'bg-[#facc15] text-black'
                               }`}
-                              title={
-                                isNightLocked
-                                  ? 'Tables locked at 5:00 PM'
-                                  : 'Click to switch between Table 1 and Table 2'
-                              }
+                              title="Switch between Table 1 and Table 2"
                             >
                               T{assignedTable}
                             </button>
                           )}
 
-                          {hasVoted ? (
-                            <span className="rounded-full border border-black bg-[#86efac] px-2.5 py-0.5 text-xs font-extrabold text-black">
-                              Vote Locked ✓
-                            </span>
-                          ) : (
-                            <span className="rounded-full border border-black bg-[#fde047] px-2.5 py-0.5 text-xs font-extrabold text-black">
-                              {isNightLocked ? 'No Ballot' : 'In · Needs Vote'}
-                            </span>
+                          {!isNightLocked && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setRsvpConfirmDialog({
+                                  action: 'remove',
+                                  player,
+                                })
+                              }
+                              disabled={isTogglingRsvp}
+                              aria-label={`Remove ${player.name} from ${activeNightFormatted} game`}
+                              title={`Remove ${player.name}`}
+                              className="ml-0.5 inline-flex h-5 w-5 items-center justify-center rounded-full bg-black/25 text-xs font-extrabold text-white hover:bg-red-600"
+                            >
+                              &times;
+                            </button>
                           )}
                         </div>
-                      </div>
-                    );
-                  })}
-                </div>
-              )}
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
 
+              {/* Not opted in yet — clicking any pill opens the "Add [person] to [date] game?" dialog */}
               {notOptedInPlayers.length > 0 && !isNightLocked && (
                 <div className="space-y-2 border-t-2 border-black/15 pt-3">
                   <p className="text-xs font-bold uppercase tracking-wide text-zinc-600">
-                    Not opted in yet (click to mark In &amp; add their games):
+                    Not opted in yet (click to add to {activeNightFormatted}):
                   </p>
                   <div className="flex flex-wrap gap-1.5">
                     {notOptedInPlayers.map((player) => (
                       <button
                         key={player.id}
                         type="button"
-                        onClick={() => handleToggleRsvp(player.id)}
+                        onClick={() =>
+                          setRsvpConfirmDialog({
+                            action: 'add',
+                            player,
+                          })
+                        }
                         disabled={isTogglingRsvp}
                         className="rounded-full border-2 border-dashed border-black/50 bg-white px-3 py-1 text-xs font-bold text-zinc-700 hover:border-black hover:bg-amber-50 hover:text-black disabled:opacity-50"
                       >
@@ -1252,7 +1335,11 @@ export default function HomePage() {
             selectedPlayerId={selectedPlayerId}
             isOptedIn={activePlayerIsOptedIn}
             onOptIn={() =>
-              activePlayer && handleToggleRsvp(activePlayer.id)
+              activePlayer &&
+              setRsvpConfirmDialog({
+                action: 'add',
+                player: activePlayer,
+              })
             }
             isLocked={isNightLocked}
             countdownText={countdownText}
