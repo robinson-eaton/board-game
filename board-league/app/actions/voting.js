@@ -4,49 +4,58 @@ import { revalidatePath } from 'next/cache';
 import { createClient } from '@supabase/supabase-js';
 
 function getAdminSupabase() {
-  const url = process.env.NEXT_PUBLIC_SUPABASE_URL!;
-  const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY!;
+  const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
+  const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
   return createClient(url, serviceKey, {
     auth: { persistSession: false },
   });
 }
 
-export async function revealSessionVotes(sessionId: string) {
+export async function revealSessionVotes(sessionId) {
   const supabase = getAdminSupabase();
 
   const { error } = await supabase
     .from('game_sessions')
-    .update({
-      status: 'revealed',
-      revealed_at: new Date().toISOString(),
-    })
+    .update({ status: 'revealed' })
     .eq('id', sessionId);
 
   if (error) {
-    return { ok: false, error: error.message };
+    return { error: error.message };
+  }
+
+  const { data: session, error: fetchError } = await supabase
+    .from('game_sessions')
+    .select('*')
+    .eq('id', sessionId)
+    .single();
+
+  if (fetchError) {
+    return { error: fetchError.message };
   }
 
   revalidatePath('/');
-  return { ok: true };
+  return { session };
 }
 
-export async function startNewVotingRound(title = 'Next Round', tableCount = 2) {
+export async function startNewVotingRound(durationMinutes = 15) {
   const supabase = getAdminSupabase();
+  const closesAt = new Date(
+    Date.now() + durationMinutes * 60 * 1000
+  ).toISOString();
 
-  const { data, error } = await supabase
+  const { data: session, error } = await supabase
     .from('game_sessions')
     .insert({
-      title,
-      status: 'voting',
-      table_count: tableCount,
+      status: 'open',
+      closes_at: closesAt,
     })
-    .select()
+    .select('*')
     .single();
 
   if (error) {
-    return { ok: false, error: error.message };
+    return { error: error.message };
   }
 
   revalidatePath('/');
-  return { ok: true, session: data };
+  return { session };
 }
