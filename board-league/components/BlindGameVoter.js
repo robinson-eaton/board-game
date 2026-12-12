@@ -1,337 +1,261 @@
 'use client';
 
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useState } from 'react';
+import { createClient } from '@supabase/supabase-js';
 import { revealSessionVotes, startNewVotingRound } from '../app/actions/voting';
 
-export function BlindGameVoter({
-  supabase,
-  initialSession,
-  currentUserId,
-  activePlayerId,
-  playerNameById,
-  games,
+const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
+const supabaseAnonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
+const supabase =
+  supabaseUrl && supabaseAnonKey
+    ? createClient(supabaseUrl, supabaseAnonKey)
+    : null;
+
+export default function BlindGameVoter({
+  players = [],
+  games = [],
+  session = null,
+  votes = [],
+  selectedPlayerId = '',
+  userId = null,
+  onRefresh,
 }) {
-  const [session, setSession] = useState(initialSession);
-  const [votes, setVotes] = useState([]);
   const [selectedGameId, setSelectedGameId] = useState('');
-  const [submitting, setSubmitting] = useState(false);
-  const [revealing, setRevealing] = useState(false);
-  const [secondsLeft, setSecondsLeft] = useState(null);
-  const [errorMsg, setErrorMsg] = useState(null);
+  const [message, setMessage] = useState('');
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  const [isAdminAction, setIsAdminAction] = useState(false);
+  const [now, setNow] = useState(() => Date.now());
 
   useEffect(() => {
-    setSession(initialSession);
-  }, [initialSession]);
+    const timer = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(timer);
+  }, []);
 
-  const loadVotes = async (sessionId) => {
-    const { data } = await supabase
-      .from('session_votes')
-      .select('*')
-      .eq('session_id', sessionId);
+  const existingVote = votes.find((v) => v.player_id === selectedPlayerId);
 
-    if (data) {
-      setVotes(data);
+  useEffect(() => {
+    if (existingVote?.game_id) {
+      setSelectedGameId(existingVote.game_id);
+    } else if (games.length > 0 && !games.some((g) => g.id === selectedGameId)) {
+      setSelectedGameId(games[0].id);
     }
-  };
+  }, [existingVote, games, selectedGameId]);
 
-  useEffect(() => {
-    if (!session?.id) return;
-    loadVotes(session.id);
+  const isRevealed = session?.status === 'revealed';
+  const closesAtMs = session?.closes_at
+    ? new Date(session.closes_at).getTime()
+    : null;
+  const remainingSec = closesAtMs
+    ? Math.max(0, Math.floor((closesAtMs - now) / 1000))
+    : null;
 
-    const channel = supabase
-      .channel(`session-${session.id}`)
-      .on(
-        'postgres_changes',
-        {
-          event: '*',
-          schema: 'public',
-          table: 'session_votes',
-          filter: `session_id=eq.${session.id}`,
-        },
-        () => loadVotes(session.id)
-      )
-      .on(
-        'postgres_changes',
-        {
-          event: 'UPDATE',
-          schema: 'public',
-          table: 'game_sessions',
-          filter: `id=eq.${session.id}`,
-        },
-        (payload) => {
-          setSession(payload.new);
-          loadVotes(session.id);
-        }
-      )
-      .subscribe();
-
-    return () => {
-      supabase.removeChannel(channel);
-    };
-  }, [session?.id]);
-
-  useEffect(() => {
-    if (!session?.closes_at || session?.status === 'revealed') {
-      setSecondsLeft(null);
+  async function handleLockVote(e) {
+    e.preventDefault();
+    if (!supabase) {
+      setMessage('Supabase is not configured.');
+      return;
+    }
+    if (!session?.id) {
+      setMessage('No active voting round yet.');
+      return;
+    }
+    if (!selectedPlayerId) {
+      setMessage('Select your name first.');
+      return;
+    }
+    if (!selectedGameId) {
+      setMessage('Choose a game from the shelf first.');
       return;
     }
 
-    const updateTimer = () => {
-      const diff = Math.max(
-        0,
-        Math.floor((new Date(session.closes_at).getTime() - Date.now()) / 1000)
-      );
-      setSecondsLeft(diff);
-    };
-
-    updateTimer();
-    const timer = setInterval(updateTimer, 1000);
-    return () => clearInterval(timer);
-  }, [session?.closes_at, session?.status]);
-
-  const myVote = useMemo(
-    () => votes.find((v) => v.player_id === activePlayerId) ?? null,
-    [votes, activePlayerId]
-  );
-
-  useEffect(() => {
-    if (myVote?.game_id) {
-      setSelectedGameId(String(myVote.game_id));
-    }
-  }, [myVote]);
-
-  const gameNameById = useMemo(() => {
-    const map = {};
-    for (const g of games) {
-      map[String(g.id)] = g.name;
-    }
-    return map;
-  }, [games]);
-
-  const tally = useMemo(() => {
-    const counts = {};
-    for (const v of votes) {
-      if (!v.game_id) continue;
-      const key = String(v.game_id);
-      if (!counts[key]) {
-        counts[key] = {
-          gameId: key,
-          name: gameNameById[key] || `Game #${key}`,
-          voters: [],
-        };
-      }
-      counts[key].voters.push(playerNameById[v.player_id] || 'Unknown');
-    }
-    return Object.values(counts).sort(
-      (a, b) => b.voters.length - a.voters.length
-    );
-  }, [votes, gameNameById, playerNameById]);
-
-  const handleCastVote = async () => {
-    if (!activePlayerId || !selectedGameId || !session?.id) return;
-    setSubmitting(true);
-    setErrorMsg(null);
+    setIsSubmitting(true);
+    setMessage('');
 
     try {
       const { error } = await supabase.from('session_votes').upsert(
         {
           session_id: session.id,
-          player_id: activePlayerId,
+          player_id: selectedPlayerId,
           game_id: selectedGameId,
-          user_id: currentUserId,
+          user_id: userId,
         },
         { onConflict: 'session_id,player_id' }
       );
 
       if (error) {
-        setErrorMsg(error.message);
-      } else {
-        await loadVotes(session.id);
+        setMessage(error.message);
+        return;
       }
-    } catch (err) {
-      setErrorMsg(err?.message || 'Failed to submit vote.');
+
+      setMessage('Vote locked in.');
+      if (onRefresh) await onRefresh();
     } finally {
-      setSubmitting(false);
+      setIsSubmitting(false);
     }
-  };
+  }
 
-  const handleReveal = async () => {
+  async function handleReveal() {
     if (!session?.id) return;
-    setRevealing(true);
-    setErrorMsg(null);
-
+    setIsAdminAction(true);
+    setMessage('');
     try {
       const res = await revealSessionVotes(session.id);
       if (res?.error) {
-        setErrorMsg(res.error);
-      } else if (res?.session) {
-        setSession(res.session);
-        await loadVotes(session.id);
+        setMessage(res.error);
+      } else {
+        setMessage('Votes revealed.');
+        if (onRefresh) await onRefresh();
       }
-    } catch (err) {
-      setErrorMsg(err?.message || 'Could not reveal votes.');
     } finally {
-      setRevealing(false);
+      setIsAdminAction(false);
     }
-  };
+  }
 
-  const handleNextRound = async () => {
-    setRevealing(true);
-    setErrorMsg(null);
-
+  async function handleNewRound() {
+    setIsAdminAction(true);
+    setMessage('');
     try {
-      const res = await startNewVotingRound();
+      const res = await startNewVotingRound(15);
       if (res?.error) {
-        setErrorMsg(res.error);
-      } else if (res?.session) {
-        setSession(res.session);
-        setVotes([]);
-        setSelectedGameId('');
+        setMessage(res.error);
+      } else {
+        setMessage('Started a new 15-minute voting round.');
+        if (onRefresh) await onRefresh();
       }
-    } catch (err) {
-      setErrorMsg(err?.message || 'Could not start next round.');
     } finally {
-      setRevealing(false);
+      setIsAdminAction(false);
     }
-  };
+  }
 
-  const formatCountdown = (totalSeconds) => {
-    if (totalSeconds === null) return null;
-    const mins = Math.floor(totalSeconds / 60);
-    const secs = totalSeconds % 60;
-    return `${mins}:${String(secs).padStart(2, '0')}`;
-  };
+  const gameMap = new Map(games.map((g) => [g.id, g]));
+  const playerMap = new Map(players.map((p) => [p.id, p]));
 
-  const isRevealed = session?.status === 'revealed';
+  const tally = new Map();
+  for (const v of votes) {
+    tally.set(v.game_id, (tally.get(v.game_id) || 0) + 1);
+  }
+  const rankedResults = [...tally.entries()]
+    .map(([gameId, count]) => ({
+      game: gameMap.get(gameId),
+      count,
+    }))
+    .filter((item) => item.game)
+    .sort((a, b) => b.count - a.count);
+
+  const minutes = remainingSec !== null ? Math.floor(remainingSec / 60) : null;
+  const seconds = remainingSec !== null ? remainingSec % 60 : null;
 
   return (
-    <section className="space-y-4 rounded-xl border p-4">
+    <section className="space-y-4 rounded-xl border p-5">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
-          <h2 className="text-base font-semibold">2. Blind Game Vote</h2>
-          <p className="text-xs text-neutral-500">
-            {votes.length} {votes.length === 1 ? 'ballot' : 'ballots'} locked in
+          <h2 className="text-lg font-semibold">2. Blind Game Vote</h2>
+          <p className="text-sm text-gray-600">
+            {votes.length} ballot{votes.length === 1 ? '' : 's'} locked in
+            {minutes !== null && seconds !== null && !isRevealed
+              ? ` · ${minutes}:${String(seconds).padStart(2, '0')} left`
+              : ''}
+            {isRevealed ? ' · Revealed' : ''}
           </p>
         </div>
 
         <div className="flex items-center gap-2">
-          {secondsLeft !== null && !isRevealed && (
-            <span className="rounded-full bg-amber-100 px-3 py-1 font-mono text-xs font-semibold text-amber-900">
-              {secondsLeft > 0
-                ? `Doomsday Clock: ${formatCountdown(secondsLeft)}`
-                : 'Time Expired'}
-            </span>
-          )}
-          <span
-            className={`rounded-full px-3 py-1 text-xs font-medium ${
-              isRevealed
-                ? 'bg-emerald-100 text-emerald-900'
-                : 'bg-neutral-100 text-neutral-700'
-            }`}
-          >
-            {isRevealed ? 'Revealed' : 'Secret Ballot'}
+          <span className="rounded-full bg-gray-100 px-3 py-1 text-xs font-medium text-gray-800">
+            {isRevealed ? 'Results Open' : 'Secret Ballot'}
           </span>
-        </div>
-      </div>
-
-      {!isRevealed && (
-        <div className="space-y-3">
-          {!activePlayerId && (
-            <p className="text-xs text-amber-700">
-              Select your name above before locking in a vote.
-            </p>
-          )}
-
-          <div className="flex flex-col gap-2 sm:flex-row">
-            <select
-              value={selectedGameId}
-              onChange={(e) => setSelectedGameId(e.target.value)}
-              disabled={!activePlayerId}
-              className="flex-1 rounded-lg border bg-white px-3 py-2 text-sm disabled:opacity-50"
-            >
-              <option value="">Choose a game from the shelf...</option>
-              {games.map((g) => (
-                <option key={g.id} value={g.id}>
-                  {g.name} ({g.minPlayers}–{g.maxPlayers}p · {g.ownerName})
-                </option>
-              ))}
-            </select>
-
-            <button
-              type="button"
-              onClick={handleCastVote}
-              disabled={!activePlayerId || !selectedGameId || submitting}
-              className="rounded-lg bg-black px-4 py-2 text-sm font-medium text-white disabled:opacity-50"
-            >
-              {submitting
-                ? 'Saving...'
-                : myVote
-                ? 'Update Vote'
-                : 'Lock In Vote'}
-            </button>
-          </div>
-
-          {votes.length > 0 && (
-            <div className="flex flex-wrap gap-1.5 pt-1">
-              {votes.map((v) => (
-                <span
-                  key={v.id || v.player_id}
-                  className="rounded-md bg-neutral-100 px-2.5 py-1 text-xs text-neutral-700"
-                >
-                  {playerNameById[v.player_id] || 'Player'} ✓
-                </span>
-              ))}
-            </div>
-          )}
-
-          <div className="pt-2">
+          {session?.id && !isRevealed && (
             <button
               type="button"
               onClick={handleReveal}
-              disabled={revealing || votes.length === 0}
-              className="rounded-lg border border-neutral-300 px-3 py-1.5 text-xs font-medium text-neutral-800 disabled:opacity-50"
+              disabled={isAdminAction}
+              className="rounded-lg border px-3 py-1.5 text-xs font-medium hover:bg-gray-50 disabled:opacity-50"
             >
-              {revealing ? 'Revealing...' : 'Reveal All Votes Now'}
+              Reveal All Votes Now
             </button>
-          </div>
+          )}
+          <button
+            type="button"
+            onClick={handleNewRound}
+            disabled={isAdminAction}
+            className="rounded-lg border px-3 py-1.5 text-xs font-medium hover:bg-gray-50 disabled:opacity-50"
+          >
+            New Round
+          </button>
         </div>
-      )}
+      </div>
+
+      <form onSubmit={handleLockVote} className="flex flex-wrap gap-2">
+        <label htmlFor="game-vote-select" className="sr-only">
+          Choose a game from the shelf
+        </label>
+        <select
+          id="game-vote-select"
+          name="gameId"
+          value={selectedGameId}
+          onChange={(e) => setSelectedGameId(e.target.value)}
+          disabled={games.length === 0 || isSubmitting}
+          className="flex-1 rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm disabled:bg-gray-100"
+        >
+          {games.length === 0 ? (
+            <option value="">Choose a game from the shelf...</option>
+          ) : (
+            games.map((game) => (
+              <option key={game.id} value={game.id}>
+                {game.name} ({game.min_players}–{game.max_players}p ·{' '}
+                {game.owner_name})
+              </option>
+            ))
+          )}
+        </select>
+
+        <button
+          type="submit"
+          disabled={games.length === 0 || isSubmitting}
+          className="rounded-lg bg-black px-4 py-2 text-sm font-medium text-white hover:bg-gray-800 disabled:opacity-50"
+        >
+          {existingVote ? 'Update Vote' : 'Lock In Vote'}
+        </button>
+      </form>
+
+      {message && <p className="text-sm text-gray-700">{message}</p>}
 
       {isRevealed && (
-        <div className="space-y-3">
-          {tally.length === 0 ? (
-            <p className="text-sm text-neutral-500">No votes were cast.</p>
+        <div className="space-y-3 border-t pt-4">
+          <h3 className="text-sm font-semibold">Vote Tally</h3>
+          {rankedResults.length === 0 ? (
+            <p className="text-sm text-gray-500">No votes cast this round.</p>
           ) : (
-            <div className="divide-y rounded-lg border">
-              {tally.map((item) => (
-                <div key={item.gameId} className="space-y-1 px-4 py-3">
-                  <div className="flex items-center justify-between text-sm font-semibold">
-                    <span>{item.name}</span>
-                    <span>
-                      {item.voters.length}{' '}
-                      {item.voters.length === 1 ? 'vote' : 'votes'}
-                    </span>
-                  </div>
-                  <p className="text-xs text-neutral-600">
-                    {item.voters.join(', ')}
-                  </p>
+            <div className="space-y-1.5">
+              {rankedResults.map(({ game, count }) => (
+                <div
+                  key={game.id}
+                  className="flex items-center justify-between rounded-lg bg-gray-50 px-3 py-2 text-sm"
+                >
+                  <span className="font-medium">{game.name}</span>
+                  <span>
+                    {count} vote{count === 1 ? '' : 's'}
+                  </span>
                 </div>
               ))}
             </div>
           )}
 
-          <button
-            type="button"
-            onClick={handleNextRound}
-            disabled={revealing}
-            className="rounded-lg bg-neutral-900 px-4 py-2 text-xs font-medium text-white disabled:opacity-50"
-          >
-            {revealing ? 'Starting...' : 'Start New Voting Round'}
-          </button>
+          <div className="space-y-1 pt-2">
+            <h4 className="text-xs font-semibold uppercase tracking-wide text-gray-500">
+              Ballots
+            </h4>
+            {votes.map((v) => {
+              const p = playerMap.get(v.player_id);
+              const g = gameMap.get(v.game_id);
+              return (
+                <div key={v.id} className="text-xs text-gray-700">
+                  {p?.name || 'Unknown'} &rarr; {g?.name || 'Unknown'}
+                </div>
+              );
+            })}
+          </div>
         </div>
       )}
-
-      {errorMsg && <p className="text-xs text-red-600">{errorMsg}</p>}
     </section>
   );
 }
