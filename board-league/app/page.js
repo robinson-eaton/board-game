@@ -140,11 +140,13 @@ export default function HomePage() {
 
   const [sessionsByTable, setSessionsByTable] = useState({ 1: null, 2: null });
   const [votes, setVotes] = useState([]);
-  const [rsvps, setRsvps] = useState([]);
+  // Stores ALL RSVP rows for the night (both 'in' and 'out')
+  const [allRsvps, setAllRsvps] = useState([]);
   const [isTogglingRsvp, setIsTogglingRsvp] = useState(false);
   const [forceTwoTables, setForceTwoTables] = useState(false);
   const [activeVoteTable, setActiveVoteTable] = useState(1);
 
+  // Modal state: { mode: 'choose' | 'remove-in' | 'remove-out', player: { id, name } }
   const [rsvpConfirmDialog, setRsvpConfirmDialog] = useState(null);
 
   const [results, setResults] = useState([]);
@@ -314,10 +316,12 @@ export default function HomePage() {
       setRsvpErrorMessage(`Could not load RSVPs: ${rsvpErr.message}`);
     }
 
-    const currentRsvps = (rsvpRows || []).filter(
+    const rows = rsvpRows || [];
+    setAllRsvps(rows);
+
+    const inRows = rows.filter(
       (r) => r.is_attending !== false && r.status !== 'out'
     );
-    setRsvps(currentRsvps);
 
     const { data: sessionRows } = await supabase
       .from('game_sessions')
@@ -327,14 +331,12 @@ export default function HomePage() {
 
     const existingSessions = sessionRows || [];
     const s1 = await ensureTableSession(nightId, 1, existingSessions, closesAtIso);
-    const hasTable2Rsvp = currentRsvps.some(
-      (r) => (r.table_number || 1) === 2
-    );
+    const hasTable2Rsvp = inRows.some((r) => (r.table_number || 1) === 2);
     const hasTable2Session = existingSessions.some(
       (s) => (s.table_number || 1) === 2
     );
     const s2 =
-      currentRsvps.length >= TABLE_SPLIT_THRESHOLD ||
+      inRows.length >= TABLE_SPLIT_THRESHOLD ||
       hasTable2Rsvp ||
       hasTable2Session
         ? await ensureTableSession(nightId, 2, existingSessions, closesAtIso)
@@ -443,28 +445,39 @@ export default function HomePage() {
     }
   }
 
-  async function handleToggleRsvp(playerId) {
+  // Set RSVP status to 'in', 'out', or 'clear' (back to undecided)
+  async function handleSetRsvpStatus(playerId, nextStatus) {
     if (!playerId) return;
     setRsvpErrorMessage('');
 
-    const existing = rsvps.find((r) => r.player_id === playerId);
-    const suggestedTable = rsvps.length % 2 === 1 ? 2 : 1;
+    const currentInCount = allRsvps.filter(
+      (r) => r.is_attending !== false && r.status !== 'out'
+    ).length;
+    const suggestedTable = currentInCount % 2 === 1 ? 2 : 1;
 
-    if (existing) {
-      setRsvps((prev) => prev.filter((r) => r.player_id !== playerId));
+    // Optimistic local state update
+    if (nextStatus === 'clear') {
+      setAllRsvps((prev) => prev.filter((r) => r.player_id !== playerId));
       setVotes((prev) => prev.filter((v) => v.player_id !== playerId));
     } else {
-      setRsvps((prev) => [
-        ...prev,
-        {
-          game_night_id: selectedNightId,
-          night_id: selectedNightId,
-          player_id: playerId,
-          status: 'in',
-          is_attending: true,
-          table_number: suggestedTable,
-        },
-      ]);
+      const isAttending = nextStatus === 'in';
+      setAllRsvps((prev) => {
+        const without = prev.filter((r) => r.player_id !== playerId);
+        return [
+          ...without,
+          {
+            game_night_id: selectedNightId,
+            night_id: selectedNightId,
+            player_id: playerId,
+            status: nextStatus,
+            is_attending: isAttending,
+            table_number: isAttending ? suggestedTable : 1,
+          },
+        ];
+      });
+      if (!isAttending) {
+        setVotes((prev) => prev.filter((v) => v.player_id !== playerId));
+      }
     }
 
     if (!supabase || !selectedNightId || String(playerId).startsWith('local-')) {
@@ -473,7 +486,7 @@ export default function HomePage() {
 
     setIsTogglingRsvp(true);
     try {
-      if (existing) {
+      if (nextStatus === 'clear') {
         const { error: delErr } = await supabase
           .from('night_rsvps')
           .delete()
@@ -495,6 +508,7 @@ export default function HomePage() {
             .eq('player_id', playerId);
         }
       } else {
+        const isAttending = nextStatus === 'in';
         const { data: existingRows } = await supabase
           .from('night_rsvps')
           .select('player_id')
@@ -507,9 +521,9 @@ export default function HomePage() {
             .update({
               game_night_id: selectedNightId,
               night_id: selectedNightId,
-              status: 'in',
-              is_attending: true,
-              table_number: suggestedTable,
+              status: nextStatus,
+              is_attending: isAttending,
+              table_number: isAttending ? suggestedTable : 1,
             })
             .eq('player_id', playerId)
             .or(`game_night_id.eq.${selectedNightId},night_id.eq.${selectedNightId}`);
@@ -523,33 +537,47 @@ export default function HomePage() {
               game_night_id: selectedNightId,
               night_id: selectedNightId,
               player_id: playerId,
-              status: 'in',
-              is_attending: true,
-              table_number: suggestedTable,
+              status: nextStatus,
+              is_attending: isAttending,
+              table_number: isAttending ? suggestedTable : 1,
             });
           if (insErr) {
             setRsvpErrorMessage(`Add failed: ${insErr.message}`);
           }
         }
+
+        if (!isAttending) {
+          const sessionIds = [sessionsByTable[1]?.id, sessionsByTable[2]?.id].filter(
+            Boolean
+          );
+          if (sessionIds.length > 0) {
+            await supabase
+              .from('session_votes')
+              .delete()
+              .in('session_id', sessionIds)
+              .eq('player_id', playerId);
+          }
+        }
       }
+
       await loadSessionAndRsvpsForNight(selectedNightId);
     } finally {
       setIsTogglingRsvp(false);
     }
   }
 
-  async function handleConfirmRsvpDialog() {
+  async function handleDialogAction(nextStatus) {
     if (!rsvpConfirmDialog?.player) return;
     const targetPlayerId = rsvpConfirmDialog.player.id;
     setRsvpConfirmDialog(null);
-    await handleToggleRsvp(targetPlayerId);
+    await handleSetRsvpStatus(targetPlayerId, nextStatus);
   }
 
   async function handleAssignPlayerTable(playerId, nextTableNum) {
     if (!playerId) return;
     setRsvpErrorMessage('');
 
-    setRsvps((prev) =>
+    setAllRsvps((prev) =>
       prev.map((r) =>
         r.player_id === playerId ? { ...r, table_number: nextTableNum } : r
       )
@@ -827,18 +855,35 @@ export default function HomePage() {
     (r) => r.night_id === selectedNightId
   );
 
-  const rsvpTableByPlayer = new Map(
-    rsvps.map((r) => [r.player_id, r.table_number || 1])
+  // Split RSVPs into In, Out, and No response yet
+  const inRsvps = allRsvps.filter(
+    (r) => r.is_attending !== false && r.status !== 'out'
   );
-  const optedInPlayerIds = new Set(rsvps.map((r) => r.player_id));
+  const outRsvps = allRsvps.filter(
+    (r) => r.is_attending === false || r.status === 'out'
+  );
+
+  const rsvpTableByPlayer = new Map(
+    inRsvps.map((r) => [r.player_id, r.table_number || 1])
+  );
+  const optedInPlayerIds = new Set(inRsvps.map((r) => r.player_id));
+  const optedOutPlayerIds = new Set(outRsvps.map((r) => r.player_id));
+
   const optedInPlayers = players.filter((p) => optedInPlayerIds.has(p.id));
-  const notOptedInPlayers = players.filter((p) => !optedInPlayerIds.has(p.id));
+  const optedOutPlayers = players.filter((p) => optedOutPlayerIds.has(p.id));
+  const undecidedPlayers = players.filter(
+    (p) => !optedInPlayerIds.has(p.id) && !optedOutPlayerIds.has(p.id)
+  );
+
   const votedPlayerIds = new Set(votes.map((v) => v.player_id));
   const optedInAndVotedCount = optedInPlayers.filter((p) =>
     votedPlayerIds.has(p.id)
   ).length;
   const activePlayerIsOptedIn = activePlayer
     ? optedInPlayerIds.has(activePlayer.id)
+    : false;
+  const activePlayerIsOptedOut = activePlayer
+    ? optedOutPlayerIds.has(activePlayer.id)
     : false;
   const activePlayerTable = activePlayer
     ? rsvpTableByPlayer.get(activePlayer.id) || 1
@@ -911,7 +956,7 @@ export default function HomePage() {
 
   return (
     <main className="mx-auto max-w-3xl space-y-6 px-4 py-8 sm:px-6">
-      {/* Add / Remove Player Confirmation Modal */}
+      {/* RSVP Modal */}
       {rsvpConfirmDialog && (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 px-4"
@@ -930,37 +975,69 @@ export default function HomePage() {
                 className="ma-title text-lg font-bold tracking-wide text-zinc-950"
                 style={{ textShadow: 'none' }}
               >
-                {rsvpConfirmDialog.action === 'add'
-                  ? `Add ${rsvpConfirmDialog.player.name} to ${activeNightFormatted} game?`
-                  : `Remove ${rsvpConfirmDialog.player.name} from ${activeNightFormatted} game?`}
+                {rsvpConfirmDialog.mode === 'choose'
+                  ? `Mark ${rsvpConfirmDialog.player.name} as In or Out for ${activeNightFormatted}?`
+                  : rsvpConfirmDialog.mode === 'remove-in'
+                    ? `Remove ${rsvpConfirmDialog.player.name} from ${activeNightFormatted} game?`
+                    : `Clear Out status for ${rsvpConfirmDialog.player.name}?`}
               </h3>
               <p className="text-xs font-semibold text-zinc-700">
-                {rsvpConfirmDialog.action === 'add'
-                  ? `Their synced spreadsheet games (${
+                {rsvpConfirmDialog.mode === 'choose'
+                  ? `Marking In adds their ${
                       gameCountByPlayer.get(rsvpConfirmDialog.player.id) || 0
-                    }) will be added to the aggregated ballot.`
-                  : 'Their games and any unrevealed ballot for this date will be removed.'}
+                    } synced game(s) to the ballot. Marking Out lets the group know not to wait.`
+                  : rsvpConfirmDialog.mode === 'remove-in'
+                    ? 'Their games and any unrevealed ballot for this date will be removed.'
+                    : 'They will move back to the No response yet list.'}
               </p>
-              <div className="flex justify-center gap-3 pt-1">
-                <button
-                  type="button"
-                  onClick={handleConfirmRsvpDialog}
-                  className={`ma-pill rounded-xl px-6 py-2 text-sm font-extrabold uppercase tracking-wide ${
-                    rsvpConfirmDialog.action === 'add'
-                      ? 'bg-[#15803d] text-white hover:bg-green-700'
-                      : 'bg-red-600 text-white hover:bg-red-700'
-                  }`}
-                >
-                  Yes
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setRsvpConfirmDialog(null)}
-                  className="ma-pill rounded-xl bg-white px-6 py-2 text-sm font-extrabold uppercase tracking-wide text-zinc-900 hover:bg-zinc-100"
-                >
-                  No
-                </button>
-              </div>
+
+              {rsvpConfirmDialog.mode === 'choose' ? (
+                <div className="flex flex-wrap justify-center gap-2.5 pt-1">
+                  <button
+                    type="button"
+                    onClick={() => handleDialogAction('in')}
+                    style={{ backgroundColor: '#15803d', color: '#ffffff' }}
+                    className="ma-pill rounded-xl px-5 py-2 text-sm font-extrabold uppercase tracking-wide hover:opacity-90"
+                  >
+                    In
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleDialogAction('out')}
+                    style={{ backgroundColor: '#52525b', color: '#ffffff' }}
+                    className="ma-pill rounded-xl px-5 py-2 text-sm font-extrabold uppercase tracking-wide hover:opacity-90"
+                  >
+                    Out
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setRsvpConfirmDialog(null)}
+                    style={{ backgroundColor: '#ffffff', color: '#111111' }}
+                    className="ma-pill rounded-xl px-5 py-2 text-sm font-extrabold uppercase tracking-wide hover:opacity-90"
+                  >
+                    Cancel
+                  </button>
+                </div>
+              ) : (
+                <div className="flex justify-center gap-3 pt-1">
+                  <button
+                    type="button"
+                    onClick={() => handleDialogAction('clear')}
+                    style={{ backgroundColor: '#dc2626', color: '#ffffff' }}
+                    className="ma-pill rounded-xl px-6 py-2 text-sm font-extrabold uppercase tracking-wide hover:opacity-90"
+                  >
+                    Yes
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setRsvpConfirmDialog(null)}
+                    style={{ backgroundColor: '#ffffff', color: '#111111' }}
+                    className="ma-pill rounded-xl px-6 py-2 text-sm font-extrabold uppercase tracking-wide hover:opacity-90"
+                  >
+                    No
+                  </button>
+                </div>
+              )}
             </div>
           </div>
         </div>
@@ -983,11 +1060,12 @@ export default function HomePage() {
           <button
             type="button"
             onClick={() => setShowHelp((prev) => !prev)}
-            className={`ma-pill rounded-xl px-3.5 py-2 text-xs font-extrabold uppercase tracking-wide ${
+            style={
               showHelp
-                ? 'bg-[#facc15] text-black'
-                : 'bg-[#faf6ec] text-zinc-900 hover:bg-white'
-            }`}
+                ? { backgroundColor: '#facc15', color: '#111111' }
+                : { backgroundColor: '#faf6ec', color: '#111111' }
+            }
+            className="ma-pill rounded-xl px-3.5 py-2 text-xs font-extrabold uppercase tracking-wide hover:opacity-90"
           >
             {showHelp ? 'Close Help' : '? Help'}
           </button>
@@ -1007,7 +1085,8 @@ export default function HomePage() {
             <button
               type="button"
               onClick={handleSignIn}
-              className="ma-pill rounded-xl bg-[#faf6ec] px-4 py-2 text-xs font-extrabold uppercase tracking-wide text-zinc-900 hover:bg-white"
+              style={{ backgroundColor: '#faf6ec', color: '#111111' }}
+              className="ma-pill rounded-xl px-4 py-2 text-xs font-extrabold uppercase tracking-wide hover:opacity-90"
             >
               Sign in with Google
             </button>
@@ -1028,14 +1107,17 @@ export default function HomePage() {
               href={MASTER_SHEET_COPY_URL}
               target="_blank"
               rel="noopener noreferrer"
-              className="ma-pill inline-flex items-center gap-1.5 rounded-xl bg-[#15803d] px-3.5 py-1.5 text-xs font-extrabold text-white hover:bg-green-700"
+              style={{ backgroundColor: '#15803d', color: '#ffffff' }}
+              className="ma-pill inline-flex items-center gap-1.5 rounded-xl px-3.5 py-1.5 text-xs font-extrabold hover:opacity-90"
             >
               Make a Copy of the Master Sheet &#8599;
             </a>
           </div>
 
-          {/* Shared First Step for Both Options */}
-          <div className="space-y-2 rounded-xl border-2 border-black bg-[#fef08a] p-3.5">
+          <div
+            style={{ backgroundColor: '#ffffff', color: '#111111' }}
+            className="space-y-2 rounded-xl border-2 border-black p-3.5 shadow-[0_2px_0_#111]"
+          >
             <h3 className="text-xs font-extrabold uppercase tracking-wide text-zinc-950">
               First (Required for Both Options): Copy &amp; Share Your Sheet
             </h3>
@@ -1098,7 +1180,8 @@ export default function HomePage() {
                 <button
                   type="button"
                   onClick={handleCopyAiPrompt}
-                  className="rounded-lg border-2 border-black bg-[#facc15] px-2.5 py-1 text-[11px] font-extrabold text-black hover:bg-yellow-300"
+                  style={{ backgroundColor: '#facc15', color: '#111111' }}
+                  className="rounded-lg border-2 border-black px-2.5 py-1 text-[11px] font-extrabold hover:opacity-90"
                 >
                   {copiedPrompt ? 'Copied ✓' : 'Copy Prompt'}
                 </button>
@@ -1132,22 +1215,24 @@ export default function HomePage() {
           <button
             type="button"
             onClick={() => setActiveTab('choose')}
-            className={`ma-pill rounded-xl px-4 py-2 text-sm font-extrabold uppercase tracking-wide ${
+            style={
               activeTab === 'choose'
-                ? 'bg-[#facc15] text-black'
-                : 'bg-[#faf6ec] text-zinc-900 hover:bg-white'
-            }`}
+                ? { backgroundColor: '#facc15', color: '#111111' }
+                : { backgroundColor: '#faf6ec', color: '#111111' }
+            }
+            className="ma-pill rounded-xl px-4 py-2 text-sm font-extrabold uppercase tracking-wide hover:opacity-90"
           >
             Choose Game
           </button>
           <button
             type="button"
             onClick={() => setActiveTab('scores')}
-            className={`ma-pill rounded-xl px-4 py-2 text-sm font-extrabold uppercase tracking-wide ${
+            style={
               activeTab === 'scores'
-                ? 'bg-[#facc15] text-black'
-                : 'bg-[#faf6ec] text-zinc-900 hover:bg-white'
-            }`}
+                ? { backgroundColor: '#facc15', color: '#111111' }
+                : { backgroundColor: '#faf6ec', color: '#111111' }
+            }
+            className="ma-pill rounded-xl px-4 py-2 text-sm font-extrabold uppercase tracking-wide hover:opacity-90"
           >
             Scores
           </button>
@@ -1178,7 +1263,8 @@ export default function HomePage() {
           <button
             type="button"
             onClick={() => setShowAddDate((prev) => !prev)}
-            className="ma-pill rounded-xl bg-[#faf6ec] px-3 py-1.5 text-xs font-extrabold text-zinc-900 hover:bg-white"
+            style={{ backgroundColor: '#faf6ec', color: '#111111' }}
+            className="ma-pill rounded-xl px-3 py-1.5 text-xs font-extrabold hover:opacity-90"
           >
             {showAddDate ? 'Cancel' : '+ Date'}
           </button>
@@ -1188,11 +1274,12 @@ export default function HomePage() {
       {/* Live Countdown Clock to 5:00 PM Thursday */}
       {activeNight && (
         <div
-          className={`ma-pill flex flex-wrap items-center justify-between gap-2 rounded-2xl px-4 py-3 ${
+          style={
             isNightLocked
-              ? 'bg-zinc-900 text-white'
-              : 'bg-[#faf6ec] text-zinc-950'
-          }`}
+              ? { backgroundColor: '#18181b', color: '#ffffff' }
+              : { backgroundColor: '#faf6ec', color: '#111111' }
+          }
+          className="ma-pill flex flex-wrap items-center justify-between gap-2 rounded-2xl px-4 py-3"
         >
           <div className="flex items-center gap-2.5">
             <span
@@ -1211,11 +1298,17 @@ export default function HomePage() {
             {nowMs === null ? (
               <span className="opacity-60">--h --m --s</span>
             ) : isNightLocked ? (
-              <span className="rounded-lg border border-white/25 bg-red-600 px-2.5 py-0.5 text-xs font-extrabold uppercase tracking-wider text-white">
+              <span
+                style={{ backgroundColor: '#dc2626', color: '#ffffff' }}
+                className="rounded-lg border border-white/25 px-2.5 py-0.5 text-xs font-extrabold uppercase tracking-wider"
+              >
                 LOCKED
               </span>
             ) : (
-              <span className="rounded-lg border-2 border-black bg-[#facc15] px-3 py-0.5 text-black">
+              <span
+                style={{ backgroundColor: '#facc15', color: '#111111' }}
+                className="rounded-lg border-2 border-black px-3 py-0.5"
+              >
                 {countdownText}
               </span>
             )}
@@ -1245,7 +1338,8 @@ export default function HomePage() {
           />
           <button
             type="submit"
-            className="ma-pill rounded-xl bg-[#22c55e] px-3.5 py-1.5 text-xs font-extrabold uppercase text-black hover:bg-green-400"
+            style={{ backgroundColor: '#22c55e', color: '#111111' }}
+            className="ma-pill rounded-xl px-3.5 py-1.5 text-xs font-extrabold uppercase hover:opacity-90"
           >
             Save Date
           </button>
@@ -1264,7 +1358,10 @@ export default function HomePage() {
                   1. Claim Your Name &amp; Shelf
                 </h2>
                 {activePlayer && (
-                  <span className="rounded-full border-2 border-black bg-[#facc15] px-3 py-0.5 text-xs font-extrabold text-black">
+                  <span
+                    style={{ backgroundColor: '#facc15', color: '#111111' }}
+                    className="rounded-full border-2 border-black px-3 py-0.5 text-xs font-extrabold"
+                  >
                     Playing as {activePlayer.name}
                   </span>
                 )}
@@ -1278,11 +1375,12 @@ export default function HomePage() {
                       key={player.id}
                       type="button"
                       onClick={() => handleSelectPlayer(player)}
-                      className={`ma-pill rounded-full px-3.5 py-1.5 text-sm font-bold ${
+                      style={
                         isSelected
-                          ? 'bg-[#15803d] text-white'
-                          : 'bg-white text-zinc-900 hover:bg-amber-50'
-                      }`}
+                          ? { backgroundColor: '#15803d', color: '#ffffff' }
+                          : { backgroundColor: '#ffffff', color: '#111111' }
+                      }
+                      className="ma-pill rounded-full px-3.5 py-1.5 text-sm font-bold hover:opacity-90"
                     >
                       {isSelected ? `✓ ${player.name}` : player.name}
                     </button>
@@ -1306,7 +1404,8 @@ export default function HomePage() {
                 <button
                   type="submit"
                   disabled={isSyncing}
-                  className="ma-pill rounded-xl bg-zinc-900 px-4 py-2 text-sm font-extrabold text-white hover:bg-zinc-800 disabled:opacity-50"
+                  style={{ backgroundColor: '#18181b', color: '#ffffff' }}
+                  className="ma-pill rounded-xl px-4 py-2 text-sm font-extrabold hover:opacity-90 disabled:opacity-50"
                 >
                   {isSyncing ? 'Syncing...' : 'Save & Sync'}
                 </button>
@@ -1339,7 +1438,9 @@ export default function HomePage() {
                     </span>
                   </div>
                   <p className="text-sm font-semibold text-zinc-700">
-                    {optedInPlayers.length} In · {eligibleGames.length} game
+                    {optedInPlayers.length} In · {optedOutPlayers.length} Out ·{' '}
+                    {undecidedPlayers.length} No response ·{' '}
+                    {eligibleGames.length} game
                     {eligibleGames.length === 1 ? '' : 's'} on the slate ·{' '}
                     {optedInAndVotedCount} of {optedInPlayers.length} vote
                     {optedInPlayers.length === 1 ? '' : 's'} locked
@@ -1351,36 +1452,80 @@ export default function HomePage() {
                     <button
                       type="button"
                       onClick={handleEnableTwoTables}
-                      className="ma-pill rounded-xl bg-white px-3 py-2 text-xs font-extrabold text-zinc-900 hover:bg-amber-50"
+                      style={{ backgroundColor: '#ffffff', color: '#111111' }}
+                      className="ma-pill rounded-xl px-3 py-2 text-xs font-extrabold hover:opacity-90"
                     >
                       Split 2 Tables
                     </button>
                   )}
 
-                  {activePlayer && (
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setRsvpConfirmDialog({
-                          action: activePlayerIsOptedIn ? 'remove' : 'add',
-                          player: activePlayer,
-                        })
-                      }
-                      disabled={isTogglingRsvp || isNightLocked}
-                      className={`ma-pill rounded-xl px-4 py-2 text-sm font-extrabold disabled:opacity-50 ${
-                        activePlayerIsOptedIn
-                          ? 'bg-[#15803d] text-white hover:bg-green-700'
-                          : 'bg-[#facc15] text-black hover:bg-yellow-300'
-                      }`}
-                    >
-                      {isNightLocked
-                        ? activePlayerIsOptedIn
-                          ? `✓ ${activePlayer.name} Locked In`
-                          : 'Roster Locked (5:00 PM)'
-                        : activePlayerIsOptedIn
+                  {activePlayer && !isNightLocked && (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          activePlayerIsOptedIn
+                            ? setRsvpConfirmDialog({
+                                mode: 'remove-in',
+                                player: activePlayer,
+                              })
+                            : handleSetRsvpStatus(activePlayer.id, 'in')
+                        }
+                        disabled={isTogglingRsvp}
+                        style={
+                          activePlayerIsOptedIn
+                            ? { backgroundColor: '#15803d', color: '#ffffff' }
+                            : { backgroundColor: '#facc15', color: '#111111' }
+                        }
+                        className="ma-pill rounded-xl px-4 py-2 text-sm font-extrabold hover:opacity-90 disabled:opacity-50"
+                      >
+                        {activePlayerIsOptedIn
                           ? `✓ ${activePlayer.name} is In`
                           : `Opt In as ${activePlayer.name}`}
-                    </button>
+                      </button>
+
+                      {!activePlayerIsOptedOut ? (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            handleSetRsvpStatus(activePlayer.id, 'out')
+                          }
+                          disabled={isTogglingRsvp}
+                          style={{ backgroundColor: '#ffffff', color: '#3f3f46' }}
+                          className="ma-pill rounded-xl px-3.5 py-2 text-xs font-extrabold hover:opacity-90 disabled:opacity-50"
+                        >
+                          Can&apos;t Make It
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setRsvpConfirmDialog({
+                              mode: 'remove-out',
+                              player: activePlayer,
+                            })
+                          }
+                          disabled={isTogglingRsvp}
+                          style={{ backgroundColor: '#52525b', color: '#ffffff' }}
+                          className="ma-pill rounded-xl px-3.5 py-2 text-xs font-extrabold hover:opacity-90 disabled:opacity-50"
+                        >
+                          Marked Out
+                        </button>
+                      )}
+                    </>
+                  )}
+
+                  {activePlayer && isNightLocked && (
+                    <span
+                      style={{ backgroundColor: '#18181b', color: '#ffffff' }}
+                      className="ma-pill rounded-xl px-4 py-2 text-sm font-extrabold opacity-75"
+                    >
+                      {activePlayerIsOptedIn
+                        ? `✓ ${activePlayer.name} Locked In`
+                        : activePlayerIsOptedOut
+                          ? `${activePlayer.name} is Out`
+                          : 'Roster Locked (5:00 PM)'}
+                    </span>
                   )}
                 </div>
               </div>
@@ -1391,7 +1536,7 @@ export default function HomePage() {
                 </p>
               )}
 
-              {/* Dedicated "In" section with pills and "x" removal affordance */}
+              {/* 1. In */}
               <div className="space-y-2">
                 <h3 className="text-xs font-extrabold uppercase tracking-wide text-zinc-800">
                   In ({optedInPlayers.length})
@@ -1411,7 +1556,8 @@ export default function HomePage() {
                       return (
                         <div
                           key={player.id}
-                          className="ma-pill inline-flex items-center gap-2 rounded-full bg-[#15803d] px-3.5 py-1.5 text-sm font-bold text-white"
+                          style={{ backgroundColor: '#15803d', color: '#ffffff' }}
+                          className="ma-pill inline-flex items-center gap-2 rounded-full px-3.5 py-1.5 text-sm font-bold"
                         >
                           <span>{player.name}</span>
                           <span className="text-xs font-semibold text-emerald-100">
@@ -1428,11 +1574,12 @@ export default function HomePage() {
                                 )
                               }
                               disabled={isTogglingRsvp || isNightLocked}
-                              className={`rounded-full border border-black px-2 py-0.5 text-[10px] font-extrabold ${
+                              style={
                                 assignedTable === 2
-                                  ? 'bg-[#e0f2fe] text-sky-950'
-                                  : 'bg-[#facc15] text-black'
-                              }`}
+                                  ? { backgroundColor: '#e0f2fe', color: '#0c4a6e' }
+                                  : { backgroundColor: '#facc15', color: '#111111' }
+                              }
+                              className="rounded-full border border-black px-2 py-0.5 text-[10px] font-extrabold"
                               title="Switch between Table 1 and Table 2"
                             >
                               T{assignedTable}
@@ -1444,7 +1591,7 @@ export default function HomePage() {
                               type="button"
                               onClick={() =>
                                 setRsvpConfirmDialog({
-                                  action: 'remove',
+                                  mode: 'remove-in',
                                   player,
                                 })
                               }
@@ -1462,26 +1609,69 @@ export default function HomePage() {
                 )}
               </div>
 
-              {/* Not opted in yet */}
-              {notOptedInPlayers.length > 0 && !isNightLocked && (
-                <div className="space-y-2 border-t-2 border-black/15 pt-3">
+              {/* 2. Out */}
+              <div className="space-y-2 border-t-2 border-black/10 pt-3">
+                <h3 className="text-xs font-extrabold uppercase tracking-wide text-zinc-600">
+                  Out ({optedOutPlayers.length})
+                </h3>
+                {optedOutPlayers.length === 0 ? (
+                  <p className="text-xs font-semibold text-zinc-500">
+                    Nobody marked out yet.
+                  </p>
+                ) : (
+                  <div className="flex flex-wrap gap-2">
+                    {optedOutPlayers.map((player) => (
+                      <div
+                        key={player.id}
+                        style={{ backgroundColor: '#e4e4e7', color: '#3f3f46' }}
+                        className="inline-flex items-center gap-1.5 rounded-full border-2 border-black/40 px-3 py-1 text-xs font-bold"
+                      >
+                        <span className="line-through decoration-zinc-500">
+                          {player.name}
+                        </span>
+                        {!isNightLocked && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setRsvpConfirmDialog({
+                                mode: 'remove-out',
+                                player,
+                              })
+                            }
+                            aria-label={`Clear out status for ${player.name}`}
+                            title={`Clear out status for ${player.name}`}
+                            className="ml-0.5 inline-flex h-4 w-4 items-center justify-center rounded-full bg-black/15 text-[11px] font-extrabold text-zinc-800 hover:bg-zinc-700 hover:text-white"
+                          >
+                            &times;
+                          </button>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              {/* 3. No response yet */}
+              {undecidedPlayers.length > 0 && !isNightLocked && (
+                <div className="space-y-2 border-t-2 border-black/10 pt-3">
                   <p className="text-xs font-bold uppercase tracking-wide text-zinc-600">
-                    Not opted in yet (click to add to {activeNightFormatted}):
+                    No response yet ({undecidedPlayers.length}) — click to mark
+                    In or Out:
                   </p>
                   <div className="flex flex-wrap gap-1.5">
-                    {notOptedInPlayers.map((player) => (
+                    {undecidedPlayers.map((player) => (
                       <button
                         key={player.id}
                         type="button"
                         onClick={() =>
                           setRsvpConfirmDialog({
-                            action: 'add',
+                            mode: 'choose',
                             player,
                           })
                         }
                         className="rounded-full border-2 border-dashed border-black/50 bg-white px-3 py-1 text-xs font-bold text-zinc-700 hover:border-black hover:bg-amber-50 hover:text-black"
                       >
-                        + {player.name}
+                        {player.name}
                       </button>
                     ))}
                   </div>
@@ -1498,11 +1688,7 @@ export default function HomePage() {
             selectedPlayerId={selectedPlayerId}
             isOptedIn={activePlayerIsOptedIn}
             onOptIn={() =>
-              activePlayer &&
-              setRsvpConfirmDialog({
-                action: 'add',
-                player: activePlayer,
-              })
+              activePlayer && handleSetRsvpStatus(activePlayer.id, 'in')
             }
             isLocked={isNightLocked}
             countdownText={countdownText}
@@ -1544,7 +1730,10 @@ export default function HomePage() {
                     pts · 3rd: 3 pts).
                   </p>
                 </div>
-                <span className="rounded-full border-2 border-black bg-[#facc15] px-3 py-1 text-xs font-extrabold text-black">
+                <span
+                  style={{ backgroundColor: '#facc15', color: '#111111' }}
+                  className="rounded-full border-2 border-black px-3 py-1 text-xs font-extrabold"
+                >
                   {selectedNightResults.length} game
                   {selectedNightResults.length === 1 ? '' : 's'} logged this night
                 </span>
@@ -1671,7 +1860,8 @@ export default function HomePage() {
                   <button
                     type="submit"
                     disabled={isSavingScores}
-                    className="ma-pill rounded-xl bg-[#facc15] px-4 py-2 text-sm font-extrabold text-black hover:bg-yellow-300 disabled:opacity-50"
+                    style={{ backgroundColor: '#facc15', color: '#111111' }}
+                    className="ma-pill rounded-xl px-4 py-2 text-sm font-extrabold hover:opacity-90 disabled:opacity-50"
                   >
                     {isSavingScores ? 'Saving...' : 'Save Table Scores'}
                   </button>
@@ -1679,7 +1869,8 @@ export default function HomePage() {
                     type="button"
                     onClick={handleSaveAndAddAnother}
                     disabled={isSavingScores}
-                    className="ma-pill rounded-xl bg-white px-4 py-2 text-sm font-extrabold text-zinc-900 hover:bg-amber-50 disabled:opacity-50"
+                    style={{ backgroundColor: '#ffffff', color: '#111111' }}
+                    className="ma-pill rounded-xl px-4 py-2 text-sm font-extrabold hover:opacity-90 disabled:opacity-50"
                   >
                     + Add Another Game on This Date
                   </button>
@@ -1745,14 +1936,14 @@ export default function HomePage() {
               </h2>
               <div className="divide-y-2 divide-black/10 overflow-hidden rounded-xl border-2 border-black bg-white">
                 {standings.map((player, index) => {
-                  const rankBadge =
+                  const badgeStyle =
                     index === 0
-                      ? 'bg-[#facc15]'
+                      ? { backgroundColor: '#facc15', color: '#111111' }
                       : index === 1
-                        ? 'bg-zinc-200'
+                        ? { backgroundColor: '#e4e4e7', color: '#111111' }
                         : index === 2
-                          ? 'bg-[#fdba74]'
-                          : 'bg-zinc-100';
+                          ? { backgroundColor: '#fdba74', color: '#111111' }
+                          : { backgroundColor: '#f4f4f5', color: '#111111' };
                   return (
                     <div
                       key={player.id}
@@ -1760,7 +1951,8 @@ export default function HomePage() {
                     >
                       <div className="flex items-center gap-3">
                         <span
-                          className={`inline-flex h-6 w-7 items-center justify-center rounded-md border border-black text-xs font-extrabold ${rankBadge}`}
+                          style={badgeStyle}
+                          className="inline-flex h-6 w-7 items-center justify-center rounded-md border border-black text-xs font-extrabold"
                         >
                           #{index + 1}
                         </span>
